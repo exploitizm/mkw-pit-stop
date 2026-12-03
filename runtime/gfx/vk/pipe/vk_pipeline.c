@@ -124,6 +124,14 @@ static void cache_load(VkCtx *c) {
     free(data);
 }
 
+uint32_t vk_compute_shared_limit(void) {
+    const VkCtx *c = vk_ctx();
+    uint32_t limit = c ? c->props.limits.maxComputeSharedMemorySize : 16384;
+    const char *sl = cfg_get("MKW_VK_SHARED_LIMIT");
+    uint32_t requested = sl ? (uint32_t)atoi(sl) : 0;
+    return requested && requested < limit ? requested : limit;
+}
+
 int ensure_init(void) {
     if (P.ready) return 1;
     if (!vk_init()) return 0;
@@ -146,8 +154,7 @@ int ensure_init(void) {
     // MKW_VK_SHARED_LIMIT=<bytes>: less workgroup memory than the device has, to check spirv_clamp_shared's cut and
     // wrap on a desktop GPU as on Adreno 7xx's 32 KiB
     uint32_t sdev = p2.properties.limits.maxComputeSharedMemorySize;
-    const char *sl = cfg_get("MKW_VK_SHARED_LIMIT");
-    P.smem_limit = sl && *sl && (uint32_t)atoi(sl) && (uint32_t)atoi(sl) < sdev ? (uint32_t)atoi(sl) : sdev;
+    P.smem_limit = vk_compute_shared_limit();
     if (P.smem_limit != sdev)
         rt_log("vk_pipeline: workgroup memory limited to %u bytes (MKW_VK_SHARED_LIMIT; the device has %u)", P.smem_limit,
                sdev);
