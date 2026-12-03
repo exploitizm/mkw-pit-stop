@@ -89,7 +89,7 @@ def check_gen(gen: Path, exefs: Path) -> None:
     layout = gen / "layout.json"
     if not layout.is_file():
         sys.exit(f"{gen} has no layout.json: run `make generated EXEFS={exefs}` first"
-                 + (f" (1.8.0 writes {versions.gen_dir_for(v)})" if v.number != 100 else ""))
+                 + (f" ({v.name} writes {versions.gen_dir_for(v)})" if v.number != 100 else ""))
     gen_mods, exefs_mods = set(gen_modules(gen)), set(versions.modules(exefs))
     if gen_mods != exefs_mods:
         want = versions.gen_dir_for(v)

@@ -7,7 +7,7 @@ order follows totk-pc-recomp's installer (docs/installer.md, MIT): check before 
 cancelled or failed run resumes from the last finished step.
 
 Steps, into --game (by default the folder of mkw / mkw.exe):
-  check     exefs/main is a version of MKW the port knows (NSO build id, recomp/versions.py: 1.0.0, 1.8.0), the RomFS
+  check     exefs/main is a version of MKW the port knows (NSO build id, recomp/versions.py: 1.0.0, 1.8.0, 1.9.0), the RomFS
             has at least 95 % of that version's files (1.0.0: 205 660)
   exefs     exefs/ copied (40 MB)
   romfs     romfs/ copied (23 GB), or --romfs link: its path written to mkw.ini (romfs = ...)

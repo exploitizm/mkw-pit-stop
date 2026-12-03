@@ -210,7 +210,7 @@ typedef struct MkwPluginApi {
 
     // ---- who and where
     const char *port_version;   // mkw-recomp's version, "0.1.14"
-    const char *game_version;   // the game's display version, "1.0.0" or "1.8.0": pick your address table by it
+    const char *game_version;   // the game's display version, "1.0.0", "1.8.0" or "1.9.0": pick your address table by it
     const char *game_id;        // the game code's build id (its mkwgame.id): a new build may move addresses
     const char *mod_dir;        // this plugin's mod folder (mods/<mod>), for its settings, logs and libraries
     const char *mod_name;

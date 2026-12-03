@@ -25,6 +25,8 @@
   <a href="#building-from-source">Build from source</a> ·
   <a href="https://github.com/exploitizm/mkw-pit-stop/releases">Releases</a>
 </p>
+*Mario Kart World* (Switch 2, versions 1.0.0, 1.8.0 and 1.9.0) turned into a native program for Linux and Windows. You need
+your own copy of the game, dumped from your own console: nothing of the game is in this repository or its releases.
 
 **Pit Stop** (`PPSA99193`) is a PlayStation 5 homebrew port of [**mkw-recomp**](https://github.com/adriadam10/mkw-recomp),
 Adrià's static recompilation of *Mario Kart World* (Nintendo Switch 2, versions **1.8.0** and **1.0.0**).
@@ -86,6 +88,16 @@ Adrià's static recompilation of *Mario Kart World* (Nintendo Switch 2, versions
 - **Menus:** the mode, character and vehicle select screens still differ slightly from the console.
 
 The full list, with what was measured and tried, is in the [PS5 roadmap](docs/ps5/roadmap.md).
+1. Dump Mario Kart World 1.0.0, 1.8.0 or 1.9.0 from your Switch 2 (`exefs/` and `romfs/`, decrypted; 1.8.0 and 1.9.0 with the update
+   merged into the base RomFS), or the same dump packed as one `.nup` or `.nx` file.
+2. Download the launcher from [Releases](https://github.com/adriadam10/mkw-recomp/releases): the `.AppImage` on Linux
+   (`-aarch64` on ARM; glibc 2.31 or newer: Debian 11, Ubuntu 20.04, SteamOS and later) or the `.zip` on Windows,
+   unpacked into a folder. About 30 GB free.
+3. Run it (`chmod +x` the AppImage first), open **Game files**, optionally **Choose game folder** (default on Linux:
+   `~/.local/share/mkw-recomp`, or the folder you unpacked the AppImage into with `--appimage-extract`), point it at your
+   dump and press **Set up**. The first setup takes a while: it compiles
+   the whole game and downloads NVIDIA's `nvdisasm` and `ptxas` (84 MB on Linux, 126 MB on Windows). Then **Play**.
+4. New releases are offered on the start screen (**Update to vX**); **Settings → Menu → Check for updates** turns that off.
 
 ## What you need
 
