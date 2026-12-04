@@ -394,7 +394,10 @@ def main() -> None:
         with_mods = f" mods {mods_key}" if mods_key else ""
         keys = {
             "exefs": str(exefs_src),
-            "romfs": f"copy {version.name}" if args.romfs == "copy" else f"link {romfs_src}",
+            # "checked": a copy's bytes compared once with the source (a key unlike before, so the romfs step runs
+            # with verify_existing): a .nup of 1.9.0 over a folder of 1.8.0 had kept its 31 files that changed with
+            # the same size (#1077), and setting up again would not have looked at them
+            "romfs": f"copy {version.name} checked" if args.romfs == "copy" else f"link {romfs_src}",
             "generate": f"{build.game_id()} {version.name} {code_key(GENERATOR)}{with_mods}",
             # a level only when it is not the default (gamecode.py cpu_level): v3 keeps the key it had without it
             "compile": f"{build.game_id()} {version.name} {args.target} {code_key(COMPILER)}{with_mods}"
@@ -488,7 +491,8 @@ def main() -> None:
                     unpack(runtime, exefs_src, game, "exefs")
                 elif exefs_src.is_file():
                     nup = Nup(exefs_src)
-                    nup.extract("exefs", game / "exefs", lambda d, t: emit("progress", d, t))
+                    # a few files: their bytes always checked, so another version's never stay
+                    nup.extract("exefs", game / "exefs", lambda d, t: emit("progress", d, t), verify_existing=True)
                     remove_stale(game / "exefs", exefs_src, set(nup.files("exefs")), version.name)
                 else:
                     copy_tree(exefs_src, game / "exefs", sum(1 for p in exefs_src.iterdir() if p.is_file()),
@@ -498,20 +502,23 @@ def main() -> None:
                     clear_dir(romfs, romfs_src)
                     unpack(runtime, romfs_src, game, "romfs")
                     ini_set(game / "mkw.ini", "romfs", "romfs")
-                elif args.romfs == "copy" and romfs_src.is_file():
-                    nup = Nup(romfs_src)
-                    nup.extract("romfs", romfs, lambda d, t: emit("progress", d, t))
-                    remove_stale(romfs, romfs_src, set(nup.files("romfs")), version.name)
-                    ini_set(game / "mkw.ini", "romfs", "romfs")
                 elif args.romfs == "copy":
                     previous = state.get("romfs_copy_in_progress", state["done"].get("romfs", key))
                     verify_existing = previous != key
                     # An interrupted version switch can leave files from both versions. Persist that before
                     # writing any files so even a switch back checks their bytes instead of skipping the copy.
+                    # A .nup too: 1.9.0's over a folder of 1.8.0 kept the files that changed with the same size
+                    # (#1077, the game crashed at start reading address 0x150).
                     state["romfs_copy_in_progress"] = None if verify_existing else key
                     state["done"].pop("romfs", None)
                     save_state(game, state)
-                    copy_tree(romfs_src, romfs, version.romfs_files, version.name, verify_existing=verify_existing)
+                    if romfs_src.is_file():
+                        nup = Nup(romfs_src)
+                        nup.extract("romfs", romfs, lambda d, t: emit("progress", d, t),
+                                    verify_existing=verify_existing)
+                        remove_stale(romfs, romfs_src, set(nup.files("romfs")), version.name)
+                    else:
+                        copy_tree(romfs_src, romfs, version.romfs_files, version.name, verify_existing=verify_existing)
                     ini_set(game / "mkw.ini", "romfs", "romfs")
                     del state["romfs_copy_in_progress"]
                 else:

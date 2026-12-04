@@ -700,6 +700,29 @@ def test_nup_titles_layered(tmp_path: Path) -> None:
     assert n.read(n.files("romfs")["a.bin"]) == b"a180" and set(n.files("romfs")) == {"a.bin", "Sub/b", "gone"}
 
 
+def test_nup_extract_checks_bytes_on_version_switch(tmp_path: Path) -> None:
+    # 1.9.0's .nup over a folder of 1.8.0: a file that changed with the same size stayed 1.8.0's (#1077); with
+    # verify_existing its bytes are compared, and a file with the right ones is not written again
+    sys.path.insert(0, str(ROOT / "tools/prepare"))
+    import nup
+
+    mkw = 0x0400C3F00006E000
+    out = tmp_path / "1.9.0.nup"
+    layered_nup(out, [(mkw, 0, {"exefs/main": b"NSO0 1.9.0", "romfs/Mals/MsgMain.msarc": b"msg190",
+                                "romfs/same": b"unchanged"})])  # fmt: skip
+    dst = tmp_path / ODD / "romfs"
+    (dst / "Mals").mkdir(parents=True)
+    (dst / "Mals/MsgMain.msarc").write_bytes(b"msg180")
+    (dst / "same").write_bytes(b"unchanged")
+    os.utime(dst / "same", (1, 1))
+    n = nup.Nup(out)
+    n.extract("romfs", dst)
+    assert (dst / "Mals/MsgMain.msarc").read_bytes() == b"msg180"  # by size alone: kept (a resume)
+    n.extract("romfs", dst, verify_existing=True)
+    assert (dst / "Mals/MsgMain.msarc").read_bytes() == b"msg190"
+    assert (dst / "same").stat().st_mtime == 1
+
+
 def test_copy_removes_other_versions_files(tmp_path: Path) -> None:
     # a folder set up from 1.0.0, then copied from 1.8.0: only 1.8.0's files stay (#261), never in a linked folder
     import gamecopy
