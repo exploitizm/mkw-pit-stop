@@ -16,6 +16,7 @@ sparse and precomputed BC7.
 | `vk_tex_upload.c` | Uploads with deswizzle and ASTC, and the check of whether the storage changed |
 | `vk_tex_alias.c` | Storage aliases (`MKW_TEX_ALIAS`) and GPU writes to mirrored textures |
 | `vk_tex_slots.c` | Texture and sampler descriptor slots, and the VkSamplers |
+| `vk_tex_slot_pages.h` | The texture slot table in fixed 1,024-slot pages by id: no contiguous block larger than a page (the doubled array asked the PS5 heap for 48/96 MiB in one piece), slots never move |
 | `vk_tex_texel.c` | ReadTexels / WriteTexels |
 | `vk_tex_wb.c` | CPU reads of what the GPU wrote: mirrored textures written back to their storage (at an invalidate, memcpy or ReadTexels, and the small ones at their fence), from the copy recorded after a pitch texture's dispatch when there is one |
 | `vk_astc.c` | ASTC on the GPU: decoded by compute and recompressed to BC7 or BC1 (`MKW_ASTC_BC7`), in chunks of 32 MiB of texels (a larger region in bands of block rows) through one kept scratch buffer |

@@ -9,6 +9,7 @@
 #include "nvn_tex.h"
 #include "tex.h"
 #include "vk.h"
+#include "vk_tex_slot_pages.h"
 #include "platform/platform.h"
 
 typedef struct {
@@ -111,8 +112,12 @@ extern PlatOnce tex_once;
 extern volatile int32_t tex_ready;
 extern volatile int32_t vk_precheck_busy;
 extern nvn_hmap by_key, by_addr, samplers;
-extern TexSlot *tslots;
-extern int ntslots;
+extern SlotPages tslots;   // by slot id, in pages (vk_tex_slot_pages.h); tex_lock for writes and the TexSlot fields
+// The slot of id when it is registered (used), else NULL: what the draw bindings and the prechecks look up.
+static inline TexSlot *tslot_used(int id) {
+    TexSlot *s = slot_page_at(&tslots, id, sizeof(TexSlot));
+    return s && s->used ? s : NULL;
+}
 extern SampSlot *sslots;
 extern int nsslots, nreleased;
 extern uint64_t released_bytes;   // own memory of the released entries (vk_tex_evict.c sweep_released)
