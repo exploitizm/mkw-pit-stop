@@ -21,13 +21,19 @@ static void pf_enqueue(const tex_t *t);   // MKW_TEX_PREFETCH (below; caller hol
 void vk_texture_register(int id, const tex_t *t, const view_t *v) {
     if (id < 0 || id >= (1 << 20)) rt_fatal("vk: texture slot %d out of range", id);
     lock();
-    if (id >= ntslots) {
-        int n = ntslots ? ntslots : 1024;
-        while (n <= id) n *= 2;
-        TexSlot *s = realloc(tslots, sizeof *s * (size_t)n);
-        if (!s) rt_fatal("vk: out of memory for texture slots");
-        memset(s + ntslots, 0, sizeof *s * (size_t)(n - ntslots));
-        tslots = s, ntslots = n;
+    int top0 = tslots.top, made = 0;
+    TexSlot *s = slot_page_make(&tslots, id, sizeof *s, &made);
+    if (!s)
+        rt_fatal("vk: out of memory for texture slots: slot %d needs a page of %zu KiB (%u pages, %.1f MiB, so far)", id,
+                 sizeof *s * SLOT_PAGE >> 10, tslots.npages, tslots.npages * (double)(sizeof *s * SLOT_PAGE) / 1048576.0);
+    // Each power of two the highest id passes from 2^16 on: the one contiguous block the doubling table it replaced
+    // would have asked for here (the PS5's direct-memory heap failed it at 48 or 96 MiB)
+    if (made && id >= 65536 && 32 - __builtin_clz((uint32_t)id) > 32 - __builtin_clz((uint32_t)top0 | 1u)) {
+        uint32_t n = 1024;
+        while (n <= (uint32_t)id) n *= 2;
+        rt_log("vk: texture slots: id %d registered; %u pages of %u (%.1f MiB) in use; one array would be %u slots, "
+               "%.1f MiB in one piece", id, tslots.npages, SLOT_PAGE,
+               tslots.npages * (double)(sizeof *s * SLOT_PAGE) / 1048576.0, n, n * (double)sizeof *s / 1048576.0);
     }
     if (!sinfo) {
         uint64_t *p = calloc(1 << 20, sizeof *p);
@@ -38,7 +44,6 @@ void vk_texture_register(int id, const tex_t *t, const view_t *v) {
         __atomic_store_n(&schk, c, __ATOMIC_RELEASE);
     }
     __atomic_store_n(&schk[id], 0, __ATOMIC_RELEASE);
-    TexSlot *s = &tslots[id];
     s->t = *t;
     s->used = 1;
     s->ce = NULL;
@@ -150,8 +155,9 @@ const VkTexImage *vk_texture_by_id(int id, view_t *view, int *has_view) {
 // to: a slot may resolve to an image another texture at that address made, in its own format). 0 if not registered.
 uint32_t vk_texture_slot_format(int id, uint64_t *addr) {
     lock();
-    uint32_t f = id >= 0 && id < ntslots && tslots[id].used ? tslots[id].t.d.format : 0;
-    if (addr) *addr = f ? (uint64_t)(uintptr_t)tslots[id].t.mem : 0;
+    const TexSlot *s = tslot_used(id);
+    uint32_t f = s ? s->t.d.format : 0;
+    if (addr) *addr = f ? (uint64_t)(uintptr_t)s->t.mem : 0;
     unlock();
     return f;
 }
@@ -356,8 +362,8 @@ const VkTexImage *vk_texture_storage_by_id_locked(int id, view_t *view, int *has
 }
 
 static const VkTexImage *by_id(int id, view_t *view, int *has_view, int sampled) {
-    if (id < 0 || id >= ntslots || !tslots[id].used) { unresolved_note(id, NULL); return NULL; }
-    TexSlot *s = &tslots[id];
+    TexSlot *s = tslot_used(id);
+    if (!s) { unresolved_note(id, NULL); return NULL; }
     if (vk_tex_reg_limit && (int32_t)((uint32_t)(sinfo[id] >> 16) - vk_tex_reg_limit) > 0) late_note(id, s);
     uint32_t g = agen[sinfo[id] & 0xffff];
     int full = 0;   // a low-detail entry just went (astc_lod_refine): its full image is charged to the budget already
@@ -492,8 +498,8 @@ int vk_texture_precheck_par(const uint32_t *ids, int n, uint32_t ep) {
     uint32_t m = 0;
     for (int i = 0; i < n; i++) {
         int id = (int)ids[i];
-        if (id < 0 || id >= ntslots || !tslots[id].used) continue;
-        TexSlot *s = &tslots[id];
+        TexSlot *s = tslot_used(id);
+        if (!s) continue;
         Tex *e = s->ce;
         if (!e || s->cgen != agen[sinfo[id] & 0xffff] || s->cepoch == ep || e->checked == ep || !e->uploaded ||
             !e->pub.mirrored || e->pub.gpu_owned || e->up_pending || e->lod_pending)
@@ -603,8 +609,8 @@ int vk_texture_precheck_make(const uint32_t *ids, int n, uint32_t ep, uint64_t *
     uint32_t m = 0;
     for (int i = 0; i < n; i++) {
         int id = (int)ids[i];
-        if (id < 0 || id >= ntslots || !tslots[id].used || vk_texture_checked(id, ep)) continue;
-        TexSlot *s = &tslots[id];
+        TexSlot *s = tslot_used(id);
+        if (!s || vk_texture_checked(id, ep)) continue;
         if (s->ce && s->cgen == agen[sinfo[id] & 0xffff]) continue;   // resolved: no entry to make
         if (!make_wanted(&s->t)) continue;
         TexKey k;
@@ -966,9 +972,10 @@ void tex_prefetch_stop(void) {
 // vk_dump: the swizzle selectors of the descriptor registered in slot id; 0 when the slot is empty.
 int vk_texture_slot_swz(int id, uint8_t swz[4]) {
     lock();
-    int ok = id >= 0 && id < ntslots && tslots[id].used;
+    const TexSlot *s = tslot_used(id);
+    int ok = s != NULL;
     if (ok) {
-        const nvn_texdesc *d = &tslots[id].t.d;
+        const nvn_texdesc *d = &s->t.d;
         swz[0] = (uint8_t)d->swizzle_r, swz[1] = (uint8_t)d->swizzle_g, swz[2] = (uint8_t)d->swizzle_b;
         swz[3] = (uint8_t)d->swizzle_a;
     }

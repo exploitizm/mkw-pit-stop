@@ -37,8 +37,7 @@ PlatRMutex tex_lock;
 PlatOnce tex_once = PLAT_ONCE_INIT;
 nvn_hmap by_key = {.klen = sizeof(TexKey)};
 nvn_hmap by_addr = {.klen = 8};
-TexSlot *tslots;
-int ntslots;
+SlotPages tslots;
 SampSlot *sslots;
 int nsslots;
 nvn_hmap samplers = {.klen = sizeof(samp_par)};
@@ -121,7 +120,7 @@ uint64_t n_checks;    // draw-binding storage checks (make_fresh_snap) since the
 uint32_t agen[AGEN_N];
 // Per slot id, for vk_texture_slot_token without the lock: the registration serial (bits 16-47; 0: never registered)
 // and the address generation index (bits 0-15), one word so a reader gets a consistent pair. Fixed-size (slot ids are
-// 20 bits), unlike tslots, which moves when it grows.
+// 20 bits), as tslots' page table is.
 uint64_t *sinfo;
 // Per slot id, for vk_texture_checked without the lock: the submit_epoch of the slot's last freshness check (bits
 // 32-63) and the agen its entry was resolved under (bits 0-31); 0 after a registration. Fixed-size like sinfo.
@@ -408,8 +407,8 @@ void vk_texture_shutdown(void) {
     by_key = (nvn_hmap){.klen = sizeof(TexKey)};
     by_addr = (nvn_hmap){.klen = 8};
     samplers = (nvn_hmap){.klen = sizeof(samp_par)};
-    free(tslots), free(sslots);
-    tslots = NULL, sslots = NULL, ntslots = nsslots = 0, nreleased = 0, released_bytes = 0;
+    slot_pages_free(&tslots), free(sslots);
+    sslots = NULL, nsslots = 0, nreleased = 0, released_bytes = 0;
     rel_head = rel_tail = NULL;
     if (sinfo) memset(sinfo, 0, sizeof *sinfo << 20);   // no slot is registered: tokens 0
     if (schk) memset(schk, 0, sizeof *schk << 20);
