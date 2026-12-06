@@ -478,6 +478,7 @@ static const CfgRow rows[] = {
     K("SPARSE_IMAGES"),
     K("SPARSE_MIB"),
     K("SPARSE_NO_BUFFER"),
+    K("SPARSE_STALE"),
     K("SPIN"),
     K("SPIN_HANDOFF_US"),
     K("SPIRV_RELEASE"),
@@ -883,6 +884,11 @@ static const struct { const char *key, *value; } PS5[] = {
     // MKW_RT_RECYCLE): the same tour made each of its targets hundreds of times at dynamic resolutions (EglantinePS5's
     // idea). The census of ko-memh (01/12/2026) counted 61-76 such targets of 305-524 MiB live.
     {"RT_RECYCLE", "1"},
+    // A sparse layer whose memory a later whole-layer MapVirtual of the same image maps again is unbound (vk_sparse.c,
+    // vk_sparse_stale.h): the terrain arrays' ring of 5 layers kept every layer it ever held bound, each 2 MiB a CPU and
+    // a GPU page-table unit. A Knockout Tour run (T-005, 06/12/2026): CPU units -238 -> -27 a minute, GPU -229 -> -15;
+    // watched by the user, clean.
+    {"SPARSE_STALE", "1"},
     // The console's own controller: PlayStation icons rather than auto, which guesses from the pad's labels (Xbox when
     // it reports none), and the DualSense's vibration at 100 % (the table's 130 % suits PC pads; asked for by the user,
     // 24/11/2026). Both stay in Pit Stop > Controls.
