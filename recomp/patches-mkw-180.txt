@@ -244,3 +244,8 @@ site texheap main 4c48ac 94000101 94ccb141   # bl main+0x4c4cb0 -> bl host_texhe
 site texheap main 4c58dc 94000119 94ccad39   # bl main+0x4c5d40 -> bl host_texheap_alloc (patch page + 0xdc0)
 site texheap main eee8c 940f5bad 94dc07cd    # bl main+0x4c5d40 -> bl host_texheap_alloc (patch page + 0xdc0)
 site texheap main ef0c4 940f5b1f 94dc073f    # bl main+0x4c5d40 -> bl host_texheap_alloc (patch page + 0xdc0)
+
+# Fixed internal resolution (MKW_FIXED_RES, default 0): routes main+0x370010 into its built-in disabled path so
+# dynamic scaling stays locked at 1.0x and render targets do not churn across tiers.
+set fixedres MKW_FIXED_RES 0
+site fixedres main 370014 b9400009 52800009   # ldr w9, [x0] -> mov w9, #0

@@ -53,9 +53,15 @@ static int temporal_permille(void) {
     return 667;
 }
 
+static int fixed_res_on(void) {
+    const char *v = cfg_get("MKW_FIXED_RES");
+    return v && strcmp(v, "0") != 0;
+}
+
 // For3D's value that makes the scene LINES high in the mode the game is told it is in.
 static uint32_t lines_3d(int lines) {
-    return lines > 0 ? (uint32_t)ceil(lines / (ov_handheld() ? 1.0 : SCENE_SCALE)) : 0;
+    double scale = (ov_handheld() || fixed_res_on()) ? 1.0 : SCENE_SCALE;
+    return lines > 0 ? (uint32_t)ceil(lines / scale) : 0;
 }
 
 static uint16_t u16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
@@ -153,7 +159,7 @@ static const char *write_overlay(int lines, uint32_t r3d, float lod) {
     char shex[65];   // what it was built from: a mod enabled or changed since writes it again
     sha256(z, zn, ssha);
     hex(ssha, shex);
-    const char *mode = ov_handheld() ? "-handheld" : "";   // its own For3D, so its own directory
+    const char *mode = ov_handheld() ? "-handheld" : fixed_res_on() ? "-fixed" : "";   // its own For3D, so its own directory
     char t3d[24] = "";
     if (r3d) snprintf(t3d, sizeof t3d, "-3d%u", (unsigned)r3d);   // the temporal upscalers' own 3D lines
     if (lod > 0) snprintf(dir, sizeof dir, "%s/cache/graphics-r%d%s%s-lod%g", exe, lines, t3d, mode, (double)lod);

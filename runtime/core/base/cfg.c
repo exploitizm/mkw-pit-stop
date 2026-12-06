@@ -325,6 +325,7 @@ static const CfgRow rows[] = {
     K("FG_VBLANK"),
     K("FG_XWAIT"),
     K("FILL_WINDOW"),
+    K("FIXED_RES"),
     K("FLIGHT_AT"),
     K("FLIGHT_DIR"),
     K("FLIGHT_FRAMES"),

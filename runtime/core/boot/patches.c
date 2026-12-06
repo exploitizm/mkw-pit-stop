@@ -1176,8 +1176,12 @@ static void output_size(const RtGame *g) {
             // lines / 0.65 docked, #512) and the photo mode's 1.5 x Screen supersample (#515 #545 #687, 2880x1620 at
             // 1080) were clipped to the corner, a x1.5 zoom (p515a/p515b, 26/11/2026: the same photo with the output
             // at 3840x2160 came out right). So the textures hold 1/0.65 of the lines, 8K at most.
-            for (int k = 0; k < 2; k++) wh[k] = ((uint32_t)ceil(wh[k] / OUTPUT_SCENE_SCALE) + 1) & ~1u;
-            if (wh[1] > 4320) wh[0] = wh[0] * 4320u / wh[1] & ~1u, wh[1] = 4320;
+            // With MKW_FIXED_RES=1 dynamic resolution is disabled and For3D renders 1:1 at lines, so keep 1:1.
+            const char *fr = cfg_get("MKW_FIXED_RES");
+            if (!(fr && strcmp(fr, "0") != 0)) {
+                for (int k = 0; k < 2; k++) wh[k] = ((uint32_t)ceil(wh[k] / OUTPUT_SCENE_SCALE) + 1) & ~1u;
+                if (wh[1] > 4320) wh[0] = wh[0] * 4320u / wh[1] & ~1u, wh[1] = 4320;
+            }
         }
         output_wh[0] = wh[0], output_wh[1] = wh[1];
         memcpy((void *)(uintptr_t)(g->patch_page + OUTPUT_SIZE), wh, sizeof wh);
