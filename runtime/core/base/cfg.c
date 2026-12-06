@@ -331,6 +331,7 @@ static const CfgRow rows[] = {
     K("FLIGHT_FRAMES"),
     K("FLIGHT_THUMBS"),
     K("FREEZE_IDLE"),
+    K("GLYPH_CACHE"),
     K("GLYPH_DUMP"),
     K("GOV_COMPACT"),
     K("GOV_ESCALATE"),
@@ -897,6 +898,10 @@ static const struct { const char *key, *value; } PS5[] = {
     // baseline: free_min 42 -> 499 MiB, frames over 33.3 ms 220 -> 117, over 50 ms 51 -> 29, 1 % low 37.4 -> 40.5,
     // 0.1 % low 23.7 -> 28.1; watched by the user, clean.
     {"TEXHEAP_HOOKS", "1"},
+    // The redrawn button sheet kept per glyphs_generation and copied when the game uploads the sheet again (ui/glyphs
+    // glyphs.c): each redraw was a 42-52 ms slot check under the texture lock on the replay thread, 3 of the 12 frames
+    // over 42 ms in the 2-rally Knockout baseline (m1pt0, T-006, 06/12/2026).
+    {"GLYPH_CACHE", "1"},
     // The console's own controller: PlayStation icons rather than auto, which guesses from the pad's labels (Xbox when
     // it reports none), and the DualSense's vibration at 100 % (the table's 130 % suits PC pads; asked for by the user,
     // 24/11/2026). Both stay in Pit Stop > Controls.
