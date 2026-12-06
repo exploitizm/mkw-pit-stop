@@ -342,6 +342,7 @@ int plat_mem_decommit_run_mode(int on);   // MKW_DECOMMIT_RUN (PS5; -1 elsewhere
 int plat_mem_fill_window_mode(int on);    // MKW_FILL_WINDOW (PS5; -1 elsewhere)
 int plat_mem_dmem_zone_mode(int on);      // MKW_DMEM_ZONE (PS5; -1 elsewhere)
 int plat_mem_guest_slab_mode(int on);     // MKW_GUEST_SLAB: 2 MiB top-down slabs for guest units (PS5; -1 elsewhere)
+int plat_mem_dmem_bestfit_mode(int on);    // MKW_DMEM_BESTFIT: smallest free area first (PS5; -1 elsewhere)
 void plat_mem_guest_slab_trim(void);      // PS5: release cached empty guest slabs
 // Large temporary host buffers (e.g. 2560x1440 VP9 decoder frame/NV12 buffers): on PS5, mapped directly from direct
 // memory (64 KiB aligned) so they bypass dlmalloc's 64 MiB mspace segments (which failed under 36-48 MiB largest free
@@ -716,6 +717,10 @@ void plat_process_memory(uint64_t *resident, uint64_t *private_bytes);
 // Hands the C heap's free pages back to the system after a large release of small blocks.
 void plat_heap_trim(void);
 int plat_heap_trim_available(void);   // PS5: the SDK has ps5_heap_trim (ps5_sys.c); 1 elsewhere
+// PS5 (MKW_HEAP_GRAIN, heap_grain.h): sets the title heap's segment size from the largest free area of direct memory,
+// so it can still grow when that area is under the SDK's 16 MiB. 1 when it changed (note says how), -1 when refused, else
+// 0; does nothing elsewhere.
+int plat_heap_guard(uint64_t largest, char *note, size_t cap);
 // The C heap in bytes: in use, free inside it, and what it has mapped (all arenas); 0 when unknown (Windows).
 void plat_heap_stats(uint64_t *in_use, uint64_t *free_bytes, uint64_t *mapped);
 

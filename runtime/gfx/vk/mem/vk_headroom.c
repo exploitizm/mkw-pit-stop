@@ -148,6 +148,18 @@ static void headroom_main(void *arg) {
             trim_last = now;
             plat_heap_trim();
         }
+        // MKW_HEAP_GRAIN (default 1; platform/heap_grain.h): the title heap grows by a quarter of the largest free
+        // area of direct memory at most, not always 16 MiB. Each tick (200 ms while that area is under 128 MiB): in
+        // wave1-ctl the area fell 30 -> 18 -> 12 -> 6 MiB over two minutes before the heap's 16 MiB grow failed
+        // (T-008).
+        static int grain = -1;
+        if (grain < 0) grain = rt_knob("HEAP_GRAIN", "1");
+        if (RT_KNOB_ON(grain)) {
+            uint64_t largest = plat_mem_dmem_avail();
+            char note[192];
+            if (largest != UINT64_MAX && plat_heap_guard(largest, note, sizeof note))
+                rt_log("vk: title heap granularity %s", note);
+        }
 #endif
         uint64_t min_ms = plat_mem_dmem_avail() < (128ull << 20) ? 150u : GOV_MIN_MS;
         if (RT_KNOB_ON(gov_limit) && gov_last && now - gov_last < min_ms * 1000000ull) continue;

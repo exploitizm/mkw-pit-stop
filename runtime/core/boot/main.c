@@ -1137,6 +1137,10 @@ int main(int argc, char **argv) {
     // interleaving with RADV/VMA at the bottom ("ab" still toggles in perf.c).
     if (rt_knob("DMEM_ZONE", "0") == 1) plat_mem_dmem_zone_mode(1);
     if (rt_knob("GUEST_SLAB", "0") == 1) plat_mem_guest_slab_mode(1);
+    // MKW_DMEM_BESTFIT (default 0, a test until a console A/B; ps5_memory.c): those slabs and the high zone's pieces
+    // go into the smallest free area of direct memory first, not the top of the largest (T-010: the largest area of
+    // wave1-ctl fell to 6 MiB with 852 MiB free in 313 areas, and the title heap's 16 MiB grow failed).
+    if (rt_knob("DMEM_BESTFIT", "0") == 1) plat_mem_dmem_bestfit_mode(1);
     heap_prof_init();   // MKW_HEAP_PROFILE (core/diag/heap_prof.c): as early as mkw.ini is read, to see what follows
     setvbuf(stdout, NULL, _IONBF, 0);
     setvbuf(stderr, NULL, _IONBF, 0);

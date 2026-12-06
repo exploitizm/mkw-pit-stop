@@ -153,9 +153,14 @@ static void pk_backed_note(char *out, size_t cap);   // MKW_PACK, below
 // areas by asking again on each side of every one found, the widest range first; at most DMEM_SCAN_CALLS calls, so the
 // total is a lower bound when *cut is set. For the log only (a few lines a run): nothing decides on it yet.
 #define DMEM_SCAN_CALLS 1024
+// Each scan also keeps the areas it found: scan_main's go to MKW_DMEM_BESTFIT's table (ps5_memory.c), and the log line
+// sorts them by size and by side of the guest slabs' floor (below it: the GPU's and the title heap's zone).
+enum { DMEM_HIST_N = 5 };   // areas under 2 MiB, 2-16, 16-64, 64-256, 256 MiB and more
 typedef struct {
     struct { int64_t lo, hi; } todo[DMEM_SCAN_CALLS + 2];
-    int busy;
+    int64_t found[DMEM_SCAN_CALLS][2];
+    uint64_t scratch[DMEM_SCAN_CALLS];
+    int busy, nfound;
 } DmemScan;
 // scan_bench: plat_mem_pressure's own (MKW_BENCH's 1 Hz sampler), so a sample never finds the governor's scan busy
 // and the governor never finds the sampler's busy (it would read that as no answer and act on the largest area alone).
@@ -168,6 +173,7 @@ static uint64_t dmem_free_scan_with(DmemScan *sc, int64_t dmem_total, int *areas
     __typeof__(sc->todo[0]) *todo = sc->todo;
     todo[0].lo = 0, todo[0].hi = dmem_total;
     *cut = 0;
+    sc->nfound = 0;
     while (n) {
         if (calls++ == DMEM_SCAN_CALLS) { *cut = 1; break; }
         int w = 0;
@@ -179,9 +185,11 @@ static uint64_t dmem_free_scan_with(DmemScan *sc, int64_t dmem_total, int *areas
         if (sceKernelAvailableDirectMemorySize(lo, hi, PS5_MEM_UNIT, &phys, &size) != 0 || !size) continue;
         if (phys < lo || (uint64_t)phys + size > (uint64_t)hi) continue;   // (not an answer about this range)
         total += size, ++*areas;
+        sc->found[sc->nfound][0] = phys, sc->found[sc->nfound++][1] = (int64_t)size;
         if (phys - lo >= (int64_t)PS5_MEM_UNIT) todo[n].lo = lo, todo[n++].hi = phys;
         if (hi - phys - (int64_t)size >= (int64_t)PS5_MEM_UNIT) todo[n].lo = phys + (int64_t)size, todo[n++].hi = hi;
     }
+    if (sc == &scan_main) ps5_mem_dmem_holes_publish(sc->found, sc->nfound, sc->scratch);
     __atomic_store_n(&sc->busy, 0, __ATOMIC_RELEASE);
     return total;
 }
@@ -210,6 +218,34 @@ void plat_mem_backed_summary(char *out, size_t cap) {
         uint64_t t0 = plat_now_ns(), total = dmem_free_scan(dmem_total, &areas, &cut);
         snprintf(out + at, cap - at, " (all free areas: %s%llu MiB in %d, scan %llu us)", cut ? "at least " : "",
                  (unsigned long long)(total >> 20), areas, (unsigned long long)((plat_now_ns() - t0) / 1000));
+        at = strlen(out);
+        // By size (MiB in areas of <2 / 2-16 / 16-64 / 64-256 / 256+ MiB) and below / above the guest slabs' floor:
+        // where the free memory is scattered, for the next run's census (read without the scan's flag: a log line).
+        static const int64_t edge[DMEM_HIST_N - 1] = {2ll << 20, 16ll << 20, 64ll << 20, 256ll << 20};
+        uint64_t mib[DMEM_HIST_N] = {0}, low = 0, high = 0;
+        int cnt[DMEM_HIST_N] = {0}, nf = scan_main.nfound;
+        int64_t floor = ps5_mem_guest_slab_floor();
+        for (int i = 0; i < nf && i < DMEM_SCAN_CALLS; i++) {
+            int64_t lo = scan_main.found[i][0], sz = scan_main.found[i][1];
+            int k = 0;
+            while (k < DMEM_HIST_N - 1 && sz >= edge[k]) k++;
+            mib[k] += (uint64_t)sz, cnt[k]++;
+            *(floor >= 0 && lo >= floor ? &high : &low) += (uint64_t)sz;
+        }
+        if (at < cap)
+            snprintf(out + at, cap - at, " (by size: %llu MiB in %d <2, %llu in %d 2-16, %llu in %d 16-64, %llu in %d 64-256, "
+                     "%llu in %d 256+; %llu MiB below the slab floor at %lld MiB, %llu above)",
+                     (unsigned long long)(mib[0] >> 20), cnt[0], (unsigned long long)(mib[1] >> 20), cnt[1],
+                     (unsigned long long)(mib[2] >> 20), cnt[2], (unsigned long long)(mib[3] >> 20), cnt[3],
+                     (unsigned long long)(mib[4] >> 20), cnt[4], (unsigned long long)(low >> 20),
+                     (long long)(floor >= 0 ? floor >> 20 : -1), (unsigned long long)(high >> 20));
+        at = strlen(out);
+    }
+    if (at < cap && ps5_mem_dmem_bestfit_on()) {
+        uint64_t bf[3];
+        ps5_mem_dmem_bestfit_stats(bf);
+        snprintf(out + at, cap - at, ", best fit %llu placed (%llu listed areas found taken, %llu listed)",
+                 (unsigned long long)bf[0], (unsigned long long)bf[1], (unsigned long long)bf[2]);
         at = strlen(out);
     }
     if (at < cap) {
@@ -474,6 +510,7 @@ int plat_mem_zero_pool_mode(int on) { return ps5_mem_zero_pool(on); }
 int plat_mem_fill_window_mode(int on) { return ps5_mem_fill_window(on); }
 int plat_mem_dmem_zone_mode(int on) { return ps5_mem_dmem_zone(on); }
 int plat_mem_guest_slab_mode(int on) { return ps5_mem_guest_slab(on); }
+int plat_mem_dmem_bestfit_mode(int on) { return ps5_mem_dmem_bestfit(on); }
 void plat_mem_guest_slab_trim(void) { ps5_mem_guest_slab_trim(); }
 void *plat_mem_alloc_host(size_t bytes, uint64_t *token) {
     size_t sz = (bytes + PS5_MEM_UNIT - 1) & ~(size_t)(PS5_MEM_UNIT - 1);

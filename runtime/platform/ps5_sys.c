@@ -1,6 +1,7 @@
 // POSIX file writes, system queries, and unsupported desktop stubs for the PS5 platform.
 #define _GNU_SOURCE
 #include "platform.h"
+#include "heap_grain.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -679,6 +680,32 @@ void plat_heap_stats(uint64_t *in_use, uint64_t *free_bytes, uint64_t *mapped) {
     if (in_use) *in_use = 0;
     if (free_bytes) *free_bytes = 0;
     if (mapped) *mapped = st.mapped_bytes;
+}
+
+// MKW_HEAP_GRAIN (heap_grain.h): the title heap's segment size follows the largest free area of direct memory. Called
+// by the headroom thread (vk_headroom.c) every tick, off the frame's threads; one write of dlmalloc's global mparams,
+// which its grows read under their own arena's lock (an aligned size_t: a grow sees the old or the new size). The
+// setter is dlmalloc's own (the SDK's src/dlmalloc/mspace.c, in libps5platform.a with the heap the title links), not
+// a weak reference.
+int mspace_mallopt(int param_number, int value);
+#define DL_M_GRANULARITY (-2)   // dlmalloc 2.8.6 malloc.h
+static uint64_t heap_grain = HEAP_GRAIN_MAX;
+int plat_heap_guard(uint64_t largest, char *note, size_t cap) {
+    struct ps5_heap_stats st = {0};
+    ps5_heap_stats(&st);
+    uint64_t next = heap_grain_next(heap_grain, largest, st.segments);
+    if (next == heap_grain) return 0;
+    if (!mspace_mallopt(DL_M_GRANULARITY, (int)next)) {
+        if (note && cap) snprintf(note, cap, "dlmalloc refused a granularity of %llu KiB", (unsigned long long)(next >> 10));
+        return -1;
+    }
+    if (note && cap)
+        snprintf(note, cap, "%llu -> %llu MiB (largest free area %llu MiB; heap %llu MiB in %u segments, %llu libc fallbacks)",
+                 (unsigned long long)(heap_grain >> 20), (unsigned long long)(next >> 20),
+                 (unsigned long long)(largest >> 20), (unsigned long long)(st.mapped_bytes >> 20), st.segments,
+                 (unsigned long long)st.libc_fallbacks);
+    heap_grain = next;
+    return 1;
 }
 
 // The title heap gives a free top or an empty segment back only past a threshold and every few thousand frees; the

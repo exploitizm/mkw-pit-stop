@@ -1,7 +1,7 @@
 # Source of docs/project/roadmap.md (tools/docs/roadmap.py builds the page; `uv run cog -r -I tools/docs
 # docs/project/roadmap.md`). Keep it short: one line of state per item, the numbers live in performance.md and the
 # CHANGELOG. tools/docs/check.py fails when `updated` is more than 7 days older than the last commit of code.
-updated = "2026-11-29"
+updated = "2026-12-07"
 
 [[section]]
 title = "Nothing hangs the GPU"
