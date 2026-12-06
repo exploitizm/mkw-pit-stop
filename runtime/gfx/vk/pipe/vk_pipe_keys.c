@@ -7,6 +7,7 @@
 #include "solid_spv.h"
 #include "vk_spirv_patch.h"
 #include "gfx.h"
+#include "hangwatch.h"
 #include "host.h"
 #include "nvn_hmap.h"
 #include "platform/platform.h"
@@ -936,17 +937,35 @@ VkPipeline vk_pipeline_compute_first(const GfxShader *cs, uint32_t first, const 
         Layout *l = compute_layout(cs, &B, &why);
         VkPipeline pipe = VK_NULL_HANDLE;
         if (!why) {
+            // The driver's build outside P.lock, as vk_pipeline_compute_warm's: every draw's pipeline lookup takes
+            // P.lock, and a build that waited on RADV's shader-cache database (its writes throttled by the PS5,
+            // ~2 MiB/s) held the replay and every chunk worker with it (T-008: a 3.0 s frame on a warm cache). The
+            // dispatch itself still waits for its pipeline: a skipped dispatch can change what the game computes.
+            plat_mutex_unlock(&P.lock);
+            const char *hm = hang_mark("vk_pipeline: compute pipeline built at its dispatch");
             uint64_t p0 = perf_begin();
             double t0 = now_ms();
             pipe = compute_create(cs, l, first);
+            double ms = now_ms() - t0;
             perf_end(PERF_PIPE, p0);
+            hang_mark(hm);
+            plat_mutex_lock(&P.lock);
+            if ((p = pipe_find(&k, sizeof k, h))) {   // another dispatch built it while the lock was free
+                if (pipe) vkDestroyPipeline(P.device, pipe, NULL);
+                P.stats.hits++;
+                goto found;
+            }
             if (!pipe) why = "pipeline creation failed";
-            // the dispatch waits for it: one the prewarm missed (an integer-image variant, or no pipeline-pairs.bin)
-            static uint32_t at_dispatch;
-            if (++at_dispatch <= 32 || !(at_dispatch & (at_dispatch - 1))) {
+            // the dispatch waits for it: one the prewarm missed (an integer-image variant, or no pipeline-pairs.bin);
+            // a slow one is always logged (up to 64), the rest at 1..32 and powers of two
+            static uint32_t at_dispatch, slow_logs;
+            int slow = ms >= 5.0 && slow_logs < 64;
+            slow_logs += slow;
+            if (++at_dispatch <= 32 || !(at_dispatch & (at_dispatch - 1)) || slow) {
                 const uint8_t *key = gfx_shader_key(cs);
                 rt_log("vk_pipeline: compute pipeline cs %02x%02x%02x%02x (split %u) built at its dispatch in %.1f ms "
-                       "(%u so far)", key[0], key[1], key[2], key[3], first, now_ms() - t0, at_dispatch);
+                       "(%u so far)%s", key[0], key[1], key[2], key[3], first, ms, at_dispatch,
+                       race_scene_on() ? " (in a race)" : "");
             }
         }
         if (why) {
@@ -957,6 +976,7 @@ VkPipeline vk_pipeline_compute_first(const GfxShader *cs, uint32_t first, const 
         }
         p = pipe_add(&k, sizeof k, h, pipe, l, l ? &B : NULL, VK_PIPELINE_BIND_POINT_COMPUTE, 0);
     }
+found:
     plat_mutex_unlock(&P.lock);
     if (!p) return VK_NULL_HANDLE;
     if (info) *info = &p->info;
