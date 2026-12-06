@@ -4,6 +4,7 @@
 
 #include "cfg.h"
 #include "heap_census.h"
+#include "texheap_hooks.h"
 #include "gfx.h"
 #include "hangwatch.h"
 #include "host.h"
@@ -403,14 +404,92 @@ uint64_t vk_upload_stg_bytes(void) {
 #define TEXFREE_UNIT (64ull << 10)
 #define TEXFREE_REGION (1ull << REG_SHIFT)
 static uint64_t texfree_regions, texfree_packed;   // regions that gave memory back, and how much, since the last line
+typedef struct {
+    const PlatPackParams *base;
+    uint64_t t0;
+    uint64_t budget_ns;
+    int max_freezes;
+    int new_freezes;
+    uint64_t freed;
+    uint64_t regions;
+} TexFreeHooksCtx;
+
+static uint64_t texfree_hooks_cb(uint64_t addr, uint64_t size, int is_2m, TexHeapDiscardCtx *dctx,
+                                 int *range_done, void *user) {
+    TexFreeHooksCtx *cx = (TexFreeHooksCtx *)user;
+    if (cx->freed >= cx->base->target_bytes || plat_now_ns() - cx->t0 >= cx->budget_ns) {
+        *range_done = 0;
+        return 0;
+    }
+    if (!plat_mem_backed_bytes(addr, size)) {
+        *range_done = 1;
+        return 0;
+    }
+    uint64_t reg = addr & ~(TEXFREE_REGION - 1);
+    if (!mem_frozen(reg)) {
+        if (!is_2m || cx->new_freezes >= cx->max_freezes) {
+            *range_done = 0;
+            return 0;
+        }
+        cx->new_freezes++;
+        (void)vk_mem_cold_freeze(reg);
+        if (!mem_frozen(reg)) {
+            *range_done = 0;
+            return 0;
+        }
+    }
+    PlatPackParams p = *cx->base;
+    p.target_bytes = cx->base->target_bytes - cx->freed;
+    p.cold_ms = 0;
+    p.backoff = 0;
+    p.discard = 1;
+    p.discard_ok = texheap_hooks_discard_ok;
+    p.discard_ctx = dctx;
+    uint64_t f = plat_mem_pack_range(addr, addr + size, &p);
+    cx->freed += f;
+    if (f) cx->regions++;
+    *range_done = (plat_mem_backed_bytes(addr, size) == 0);
+    return f;
+}
+
+static uint64_t texfree_pack_hooks(const PlatPackParams *base, uint64_t avail) {
+    static uint64_t hook_packed, hook_regions, last_log;
+    TexFreeHooksCtx cx = {
+        .base = base,
+        .t0 = plat_now_ns(),
+        .budget_ns = (uint64_t)base->budget_us * 700ull,
+        .max_freezes = avail < (512ull << 20) ? 4 : 2,
+    };
+    uint64_t freed = texheap_hooks_consume(vk_sync_fence_done(), base->target_bytes, texfree_hooks_cb, &cx);
+    hook_packed += freed;
+    hook_regions += cx.regions;
+    if (hook_packed && plat_now_ns() - last_log > 30000000000ull) {
+        TexHeapHookStats st;
+        texheap_hooks_stats(&st);
+        rt_log("vk: memory governor: texture heap hooks (MKW_TEXHEAP_HOOKS): %.1f MiB discarded from %llu regions "
+               "(2M=%llu gen_skip=%llu ser_defer=%llu partial=%llu alloc=%llu free=%llu)",
+               hook_packed / 1048576.0, (unsigned long long)hook_regions, (unsigned long long)st.discard_2m_chunks,
+               (unsigned long long)st.gen_skips, (unsigned long long)st.serial_defers,
+               (unsigned long long)st.partial_skips, (unsigned long long)st.allocs, (unsigned long long)st.frees);
+        hook_packed = hook_regions = 0;
+        last_log = plat_now_ns();
+    }
+    return freed;
+}
+
 static uint64_t texfree_pack(const PlatPackParams *base, uint64_t avail) {
-    static int on = -1, disc_knob = -1;
+    static int on = -1, disc_knob = -1, hooks_on = -1;
     static uint64_t tf_ranges[TEXFREE_MAX][2];
     static uint64_t tf_mbase, tf_msize;
     static uint32_t *tf_since;
     static size_t tf_nunits;
     if (on < 0) on = cfg_bool("MKW_PACK_TEXFREE");
     if (!on) return 0;
+    if (hooks_on < 0) {
+        const char *he = cfg_get("MKW_TEXHEAP_HOOKS");
+        hooks_on = he && strcmp(he, "0") != 0;
+    }
+    if (hooks_on && texheap_hooks_ready()) return texfree_pack_hooks(base, avail);
     if (disc_knob < 0) disc_knob = rt_knob("PACK_TEXFREE_DISCARD", "1");
     int discard_on = RT_KNOB_ON(disc_knob);
     int n = texheap_free_ranges(tf_ranges, TEXFREE_MAX);

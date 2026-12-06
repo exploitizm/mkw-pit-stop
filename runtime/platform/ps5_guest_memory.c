@@ -2118,12 +2118,14 @@ static int pk_unit(Ps5MixedBlock *u, RangeKind kind, const PlatPackParams *pp, i
         __atomic_load_n(&u->pack, __ATOMIC_RELAXED)) {
         uint32_t fz = (uint32_t)frozen_fn(a);
         if (!fz) return 0;
-        uint32_t since = since_fn(a);
-        if (!since || (int32_t)(now_ms - since) < (int32_t)pp->cold_ms) return pk_skip(SK_YOUNG), 0;
+        if (!pp->discard_ok) {
+            uint32_t since = since_fn(a);
+            if (!since || (int32_t)(now_ms - since) < (int32_t)pp->cold_ms) return pk_skip(SK_YOUNG), 0;
+        }
         PackBlob *old = NULL;
         unit_lock(u);
         if (!u->backing.committed && u->pack && (uint32_t)frozen_fn(a) == fz &&
-            !prot_watch_has_gpu(a, PS5_MEM_UNIT)) {
+            !prot_watch_has_gpu(a, PS5_MEM_UNIT) && (!pp->discard_ok || pp->discard_ok(a, pp->discard_ctx))) {
             old = u->pack;
             __atomic_store_n(&u->pack, NULL, __ATOMIC_RELEASE);
             __atomic_store_n(&u->pk_bounces, 0, __ATOMIC_RELAXED);
@@ -2157,12 +2159,14 @@ static int pk_unit(Ps5MixedBlock *u, RangeKind kind, const PlatPackParams *pp, i
     // fewer pack and unpack cycles: memory a lap reads again is not cold, whatever its cold time.
     uint32_t bounces = __atomic_load_n(&u->pk_bounces, __ATOMIC_RELAXED);
     if (!pp->discard && pp->backoff == 2 && bounces) return pk_skip(SK_YOUNG), 0;
-    uint32_t cold = pp->discard ? pp->cold_ms
-                    : pp->backoff == 3 && bounces ? 90000u
-                                                  : (pp->cold_ms << (pp->backoff == 1 ? bounces : 0));
-    if (!pp->discard && pp->backoff == 3 && bounces && pp->cold_ms > cold) cold = pp->cold_ms;
-    if (!since || (int32_t)(now_ms - since) < (int32_t)cold || (up && (int32_t)(now_ms - up) < (int32_t)cold))
-        return pk_skip(SK_YOUNG), 0;
+    if (!(pp->discard && pp->discard_ok)) {
+        uint32_t cold = pp->discard ? pp->cold_ms
+                        : pp->backoff == 3 && bounces ? 90000u
+                                                      : (pp->cold_ms << (pp->backoff == 1 ? bounces : 0));
+        if (!pp->discard && pp->backoff == 3 && bounces && pp->cold_ms > cold) cold = pp->cold_ms;
+        if (!since || (int32_t)(now_ms - since) < (int32_t)cold || (up && (int32_t)(now_ms - up) < (int32_t)cold))
+            return pk_skip(SK_YOUNG), 0;
+    }
 
     PackBlob *b = NULL;
     size_t c = 0;
@@ -2203,6 +2207,7 @@ static int pk_unit(Ps5MixedBlock *u, RangeKind kind, const PlatPackParams *pp, i
 
     unit_lock(u);
     why = pk_check_locked(u, frozen_fn, fz);
+    if (why < 0 && pp->discard && pp->discard_ok && !pp->discard_ok(a, pp->discard_ctx)) why = SK_OTHER;
     bool done = false;
     if (why < 0) {
         int rc = ps5_mem_decommit(&u->backing);
@@ -2261,11 +2266,14 @@ static int pk_discard_run(Ps5MixedBlock *chunk, size_t i, uint64_t a, uint64_t e
             break;
         uint32_t fz = (uint32_t)frozen_fn(a), since = since_fn(a);
         uint32_t up = __atomic_load_n(&x->pk_unpack_ms, __ATOMIC_RELAXED);
-        if (!fz || !since || (int32_t)(now_ms - since) < (int32_t)pp->cold_ms ||
-            (up && (int32_t)(now_ms - up) < (int32_t)pp->cold_ms))
+        if (!fz) break;
+        if (!pp->discard_ok &&
+            (!since || (int32_t)(now_ms - since) < (int32_t)pp->cold_ms ||
+             (up && (int32_t)(now_ms - up) < (int32_t)pp->cold_ms)))
             break;
         unit_lock(x);
-        if (x->backing.relocated || x->backing.address != a || x->pack || pk_check_locked(x, frozen_fn, fz) >= 0) {
+        if (x->backing.relocated || x->backing.address != a || x->pack || pk_check_locked(x, frozen_fn, fz) >= 0 ||
+            (pp->discard_ok && !pp->discard_ok(a, pp->discard_ctx))) {
             unit_unlock(x);
             break;
         }

@@ -403,6 +403,10 @@ typedef struct {
     int verify;              // keep each unit's bytes too and compare them on unpack (MKW_PACK_VERIFY)
     int backoff;             // a unit unpacked again waits twice as long, each time; 2: never packed again (MKW_PACK_BACKOFF)
     int discard;             // release backing (and any packed blob) without compressing: caller proved bytes are dead
+    // Optional per-unit re-check called under the platform unit lock right before discarding (MKW_TEXHEAP_HOOKS).
+    // When non-NULL with discard != 0, bypasses wall-clock cold_ms and requires discard_ok(unit_addr, discard_ctx) != 0.
+    int (*discard_ok)(uint64_t addr, void *ctx);
+    void *discard_ctx;
 } PlatPackParams;
 uint64_t plat_mem_pack(const PlatPackParams *p);   // bytes of direct memory given back
 uint64_t plat_mem_pack_range(uint64_t lo, uint64_t hi, const PlatPackParams *p);   // the same over [lo, hi) only

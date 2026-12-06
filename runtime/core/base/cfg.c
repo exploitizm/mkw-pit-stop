@@ -494,6 +494,7 @@ static const CfgRow rows[] = {
     K("TEMPORAL_KART_CIRCLE"),
     K("TEMPORAL_KART_DEPTH"),
     K("TEMPORAL_NGX"),
+    K("TEXHEAP_HOOKS"),
     K("TEX_EVICT_IDLE"),
     K("TEX_GPU_DESW"),
     K("TEX_LIVE_DROP_IDLE"),
@@ -889,6 +890,12 @@ static const struct { const char *key, *value; } PS5[] = {
     // a GPU page-table unit. A Knockout Tour run (T-005, 06/12/2026): CPU units -238 -> -27 a minute, GPU -229 -> -15;
     // watched by the user, clean.
     {"SPARSE_STALE", "1"},
+    // agl::TextureDataMgr's freed units tracked by hooks on its alloc and free (core/diag/texheap_hooks.c, 1.8.0) and
+    // discarded once the GPU is past their last use, instead of walking the live heap and waiting out a freeze
+    // (vk_mem_upload.c texfree_pack). Two Knockout rallies with MKW_FIXED_RES=1 (T-003, 06/12/2026) against the M1
+    // baseline: free_min 42 -> 499 MiB, frames over 33.3 ms 220 -> 117, over 50 ms 51 -> 29, 1 % low 37.4 -> 40.5,
+    // 0.1 % low 23.7 -> 28.1; watched by the user, clean.
+    {"TEXHEAP_HOOKS", "1"},
     // The console's own controller: PlayStation icons rather than auto, which guesses from the pad's labels (Xbox when
     // it reports none), and the DualSense's vibration at 100 % (the table's 130 % suits PC pads; asked for by the user,
     // 24/11/2026). Both stay in Pit Stop > Controls.

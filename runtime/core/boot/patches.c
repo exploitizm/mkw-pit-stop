@@ -22,6 +22,7 @@
 #include "hacks.h"
 #include "hud_layouts.h"
 #include "host.h"
+#include "texheap_hooks.h"
 #include "version.h"
 
 #define OUTPUT_SIZE 0xfd0   // patch page offset of the output size (recomp/patches-mkw.txt, set output)
@@ -41,6 +42,9 @@
 #define DISPLAY_SET_HOST 0xf00   // patch page offset of host_display_set (set display, 1.8.0)
 #define LOGIC_HZ_HOST 0xde0      // patch page offset of host_logic_step (set logichz)
 #define LOGIC_IV_HOST 0xdd0      // patch page offset of host_logic_copy (set logichz)
+#define TEXHEAP_ALLOC_HOST 0xdc0 // patch page offset of host_texheap_alloc (set texheap, 1.8.0)
+#define TEXHEAP_FREE_HOST 0xdb0  // patch page offset of host_texheap_free (set texheap, 1.8.0)
+#define TEXHEAP_INIT_HOST 0xda0  // patch page offset of host_texheap_init (set texheap, 1.8.0)
 #define PANE_MATRIX_HOST 0xdf0   // patch page offset of host_pane_matrix (set aspect, 1.8.0), below race_scene.c's
                                  // 0xe00-0xef0: race_scene.c, one per node (RT_RACE_HOST)
 // The guest functions the sets call or recognise, per game version (version.h; 1.0.0: main+0x233358 RenderBuffer
@@ -1239,6 +1243,49 @@ static void host_camera_event(Cpu *c) {
 
 void zstd_patch_hosts(uint64_t page);   // ov_zstd.c
 void bench_patch_hosts(void);           // bench.c
+uint64_t vk_sync_fence_reserved(void);  // gfx/vk/device/vk_sync.c (lock-free atomic load)
+
+// Event-driven texture-heap hooks (set texheap, MKW_TEXHEAP_HOOKS, 1.8.0): lock-free, zero allocations,
+// zero blocking locks, zero mprotect, zero GPU waits.
+static void host_texheap_init(Cpu *c) {
+    static uint64_t fn;
+    if (!fn) fn = rt_main_addr(rt_version()->texheap_init_fn);
+    uint64_t heap_start = c->x[3], heap_size = c->x[4];
+    uint64_t ctrl = rt_call(c, fn, 8, c->x[0], c->x[1], c->x[2], c->x[3], c->x[4], c->x[5], c->x[6], c->x[7]);
+    c->x[0] = ctrl;
+    if (ctrl) {
+        texheap_hooks_on_init(ctrl, heap_start, heap_size);
+        rt_log("patches: texheap init ctrl=%#llx region=[%#llx, +%llu MiB) (MKW_TEXHEAP_HOOKS)",
+               (unsigned long long)ctrl, (unsigned long long)heap_start,
+               (unsigned long long)(heap_size >> 20));
+    }
+}
+
+static void host_texheap_free(Cpu *c) {
+    static uint64_t fn;
+    if (!fn) fn = rt_main_addr(rt_version()->texheap_free_fn);
+    uint64_t ctrl = c->x[0], rec = c->x[1];
+    uint64_t ret = rt_call(c, fn, 2, c->x[0], c->x[1]);
+    c->x[0] = ret;
+    if (rec && ctrl == texheap_hooks_ctrl()) {
+        uint64_t start = *(const uint64_t *)(uintptr_t)(rec + 0x18);
+        uint64_t bsize = *(const uint64_t *)(uintptr_t)(rec + 0x20);
+        texheap_hooks_on_free(ctrl, start, bsize, vk_sync_fence_reserved());
+    }
+}
+
+static void host_texheap_alloc(Cpu *c) {
+    static uint64_t fn;
+    if (!fn) fn = rt_main_addr(rt_version()->texheap_alloc_fn);
+    uint64_t ctrl = c->x[0];
+    uint64_t rec = rt_call(c, fn, 7, c->x[0], c->x[1], c->x[2], c->x[3], c->x[4], c->x[5], c->x[6]);
+    c->x[0] = rec;
+    if (rec && ctrl == texheap_hooks_ctrl()) {
+        uint64_t start = *(const uint64_t *)(uintptr_t)(rec + 0x18);
+        uint64_t bsize = *(const uint64_t *)(uintptr_t)(rec + 0x20);
+        texheap_hooks_on_alloc(ctrl, start, bsize);
+    }
+}
 
 void rt_patch_hosts(void) {
     const RtGame *g = rt_game();
@@ -1257,6 +1304,11 @@ void rt_patch_hosts(void) {
     if (g->npatch_sets) rt_register_host(g->patch_page + PANE_MATRIX_HOST, host_pane_matrix);
     if (g->npatch_sets) rt_register_host(g->patch_page + LOGIC_HZ_HOST, host_logic_step);
     if (g->npatch_sets) rt_register_host(g->patch_page + LOGIC_IV_HOST, host_logic_copy);
+    if (g->npatch_sets && rt_version()->texheap_init_fn) {
+        rt_register_host(g->patch_page + TEXHEAP_INIT_HOST, host_texheap_init);
+        rt_register_host(g->patch_page + TEXHEAP_FREE_HOST, host_texheap_free);
+        rt_register_host(g->patch_page + TEXHEAP_ALLOC_HOST, host_texheap_alloc);
+    }
     if (g->npatch_sets) frame_rate_host(g->patch_page);
     if (g->npatch_sets) race_scene_host(g->patch_page);
     if (g->npatch_sets) rt_register_host(g->patch_page + CAMERA_EVENT_HOST, host_camera_event);
