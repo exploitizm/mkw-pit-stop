@@ -498,6 +498,7 @@ static const CfgRow rows[] = {
     K("TEX_LIVE_DROP_IDLE"),
     K("TEX_LOCK_SPIN"),
     K("TEX_MAKE_FAST"),
+    K("TEX_MOVE"),
     K("TEX_OVERWRITTEN"),
     K("TEX_PAR"),
     K("TEX_PREFETCH"),

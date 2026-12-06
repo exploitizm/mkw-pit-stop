@@ -545,7 +545,13 @@ int vk_texture_precheck_par(const uint32_t *ids, int n, uint32_t ep) {
 _Thread_local int tex_pf_thread, tex_pf_failed;
 #define MAKE_MAX (32ull << 20)
 #define MAKE_MIN 4   // fewer: the pool's wake-up costs more than it saves
-typedef struct { tex_t t; TexKey k; Tex *e; uint64_t h; uint32_t g0; MakeStaged st; } MakeItem;
+// mvh: MKW_TEX_MOVE's candidates' hashes for its descriptor, taken under tex_lock (mvn of them; mv_adopt: adopt on a
+// match); mv_hit: its storage hashed as one, so it is not made here and the publish takes that entry instead
+enum { MV_SNAP = 4 };
+typedef struct {
+    tex_t t; TexKey k; Tex *e; uint64_t h; uint32_t g0; MakeStaged st;
+    uint64_t mvh[MV_SNAP]; uint8_t mvn, mv_adopt, mv_hit;
+} MakeItem;
 typedef struct { MakeItem *it; MakeArena *arena; } MakeCtx;
 static MakeItem *mk_items;
 static uint32_t mk_cap;
@@ -566,6 +572,11 @@ static void make_range(void *arg, uint32_t i0, uint32_t i1) {
         m->h = vk_texpre_hash(m->t.mem, m->t.L.size);   // before the upload reads it (tex_made_publish)
         tex_hash_note(m->t.mem, m->t.L.size, m->h);     // astc_alpha_one reuses it instead of hashing a second time
         uint64_t t1 = perf ? plat_now_ns() : 0;
+        for (int j = 0; m->mv_adopt && j < m->mvn && !m->mv_hit; j++) m->mv_hit = m->h == m->mvh[j];
+        if (m->mv_hit) {   // moved bytes (MKW_TEX_MOVE): adopted at the publish, nothing made
+            if (perf) lh += t1 - t0;
+            continue;
+        }
         Tex *e = create_tex(&m->t, &m->k, 1);           // init_image recorded in Phase 2 inside vk_astc_batch
         uint64_t t2 = perf ? plat_now_ns() : 0;
         if (perf) lh += t1 - t0, lc += t2 - t1;
@@ -633,7 +644,12 @@ int vk_texture_precheck_make(const uint32_t *ids, int n, uint32_t ep, uint64_t *
             if (!p) break;
             mk_items = p, mk_cap = c;
         }
-        mk_items[m++] = (MakeItem){.t = s->t, .k = k};
+        MakeItem *it = &mk_items[m++];
+        *it = (MakeItem){.t = s->t, .k = k};
+        if (tex_move_index_on()) {
+            it->mvn = (uint8_t)tex_move_hashes(&k, it->mvh, MV_SNAP);
+            it->mv_adopt = it->mvn && tex_move_adopting();
+        }
     }
     if (m < MAKE_MIN) return 0;
     if (bud_on) astc_bud_cnt = tmp_cnt, astc_bud_scnt = tmp_scnt, astc_bud_tx = tmp_tx, astc_bud_def += def_here;
@@ -689,9 +705,31 @@ int vk_texture_precheck_make(const uint32_t *ids, int n, uint32_t ep, uint64_t *
     if (!ran) return 0;
     int made = 0;
     for (uint32_t i = 0; i < m; i++) {
-        Tex *e = mk_items[i].e;
-        if (!e) continue;
-        const TexKey *k = &mk_items[i].k;
+        MakeItem *it = &mk_items[i];
+        Tex *e = it->e;
+        const TexKey *k = &it->k;
+        if (it->mvn && (!e || !it->mv_adopt) && !nvn_hm_get(&by_key, k) && !nvn_hm_get(&by_addr, &k->addr)) {
+            // MKW_TEX_MOVE: a hit takes the candidate (still there and still the same bytes: checked again under
+            // tex_lock); in "count" or the A blocks the call only counts, and the made entry goes in as usual
+            uint32_t g0 = it->g0;
+            uint64_t h = it->h;
+            Tex *mv = tex_move_take(&it->t, k, &g0, &h, 1);
+            if (mv) {
+                if (e) {   // (a made entry as well: dropped)
+                    vk_defer_image(e->pub.image, e->alloc);
+                    free(e->gpu_base);
+                    free(e);
+                }
+                mv->checked = mv->seen = ep;
+                nvn_hm_put(&by_addr, &k->addr, mv);
+                nvn_hm_put(&by_key, k, mv);
+                tex_gen_bump(k->addr);
+                tex_made_publish(mv, g0, h);
+                made++;
+                continue;
+            }
+        }
+        if (!e) continue;   // not made, or a hit whose candidate went meanwhile (the serial checks make it)
         if (nvn_hm_get(&by_key, k) || nvn_hm_get(&by_addr, &k->addr)) {   // made meanwhile by another thread
             vk_defer_image(e->pub.image, e->alloc);
             free(e->gpu_base);

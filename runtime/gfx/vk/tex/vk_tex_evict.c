@@ -375,11 +375,12 @@ static int rel_keep(const Tex *e) {
 }
 static Tex *rel_oldest_droppable(void) {
     Tex *r = rel_head;
-    while (r && (r->pin || rel_keep(r))) r = r->rel_next;
+    while (r && (r->pin || rel_keep(r) || tex_move_held(r))) r = r->rel_next;
     return r;
 }
 
 void rel_unlink(Tex *e) {
+    tex_move_unindex(e);   // (MKW_TEX_MOVE)
     released_bytes -= e->rel_bytes, e->rel_bytes = 0;
     if (e->rel_prev) e->rel_prev->rel_next = e->rel_next;
     else rel_head = e->rel_next;
@@ -637,7 +638,8 @@ void sweep_released(void) {
     if (released_bytes > released_cap())
         for (Tex *e = rel_head, *next; e && released_bytes > released_cap(); e = next) {
             next = e->rel_next;
-            if (recreatable(e) && !e->pin) destroy_idle(e);   // a pinned one is in use (tex_pin)
+            if (recreatable(e) && !e->pin && !tex_move_held(e)) destroy_idle(e);   // a pinned one is in use (tex_pin);
+                                                                                    // a held one may move (MKW_TEX_MOVE)
         }
     tex_churn_cause = cause0;
     if (released_bytes <= released_cap()) return;

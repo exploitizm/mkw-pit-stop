@@ -1593,7 +1593,8 @@ static int reup_skip(Tex *e, int ch, int took, uint64_t *h, int *hv) {
     }
     *hv = 0;
     int on = RT_KNOB_ON(reup_mode);
-    if ((!on && !reup_census) || !e->t.mem || !e->t.L.size) return 0;
+    // MKW_TEX_MOVE needs the hash too: rhash names the bytes the image holds (vk_tex_move.c adoptable)
+    if ((!on && !reup_census && !tex_move_index_on()) || !e->t.mem || !e->t.L.size) return 0;
     *h = vk_texpre_hash(e->t.mem, e->t.L.size), *hv = 1;
     if (!e->uploaded) return 0;
     int valid = e->n_up && e->rhash_nup == e->n_up;

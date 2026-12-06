@@ -138,7 +138,21 @@ Tex *entry_of(const tex_t *t) {
     TexKey k;
     make_key(t, &k);
     Tex *e = nvn_hm_get(&by_key, &k);
-    if (!e) {
+    uint32_t mv_g0 = 0;
+    uint64_t mv_h = 0;
+    if (!e && tex_move_index_on() && (e = tex_move_take(t, &k, &mv_g0, &mv_h, 0))) {
+        // the same bytes moved here (MKW_TEX_MOVE): the released entry's image, re-keyed; released ones of other
+        // descriptors at this address go, as below (tex_move_take found no live one)
+        for (Tex *p = nvn_hm_get(&by_addr, &k.addr), *nx; p; p = nx) {
+            nx = p->next_at;
+            if (p->released) destroy_idle(p);
+        }
+        e->next_at = nvn_hm_get(&by_addr, &k.addr);
+        nvn_hm_put(&by_addr, &k.addr, e);
+        nvn_hm_put(&by_key, &k, e);
+        tex_gen_bump(k.addr);
+        tex_made_publish(e, mv_g0, mv_h);
+    } else if (!e) {
         if (tex_alias < 0) {
             tex_alias = cfg_bool("MKW_TEX_ALIAS");
             rt_log("vk: texture aliases: %s", tex_alias ? "a new image takes the live image's content" : "a new image starts empty");
@@ -188,7 +202,7 @@ Tex *entry_of(const tex_t *t) {
         nvn_hm_put(&by_key, &k, e);
         tex_gen_bump(k.addr);
     }
-    if (e->released) e->released = 0, nreleased--, rel_unlink(e), tex_gen_bump(k.addr);
+    if (e->released) tex_move_revived(e), e->released = 0, nreleased--, rel_unlink(e), tex_gen_bump(k.addr);
     e->t = *t;
     if (e->alias_src && !alias_defer_at) alias_place(e);
     return e;
@@ -354,6 +368,7 @@ void vk_texture_release(const tex_t *t) {
         e->released = 1;
         nreleased++;
         rel_append(e);
+        tex_move_index(e);   // a candidate for the same texture at other storage (MKW_TEX_MOVE)
         tex_gen_bump(k.addr);
         sweep_released();
     }
