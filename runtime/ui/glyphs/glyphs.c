@@ -25,6 +25,11 @@
 #include "ui/glyphs/glyph_draw.h"
 
 void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+int rt_knob(const char *name, const char *def);   // core/base/host.h (not included: it needs the generated layout)
+int rt_ab(void);
+#ifndef RT_KNOB_ON
+#define RT_KNOB_ON(mode) ((mode) == 2 ? rt_ab() : (mode))
+#endif
 const unsigned char *menu_look_font_data(void);   // ui/menu/menu_look.cpp: the embedded Roboto
 
 #define FMT_RGBA8 0x25
@@ -247,26 +252,8 @@ static void dump(const char *name, uint64_t addr, const uint8_t *lin, uint32_t r
 
 static uint8_t *g_orig;   // the sheet as the game uploaded it: each redraw starts from it
 
-int glyphs_apply(uint64_t addr, int format, uint32_t w, uint32_t h, uint8_t *lin, uint32_t row) {
-    if ((format != FMT_RGBA8 && format != FMT_RGBA8_SRGB) || w != SHEET || h != SHEET || row < SHEET * 4) return 0;
-    uint64_t hash = 0xcbf29ce484222325ull;
-    for (uint32_t y = 0; y < SHEET; y++) hash = fnv1a(lin + (size_t)y * row, SHEET * 4, hash);
-    if (hash != SHEET_HASH_100 && hash != SHEET_HASH_180) {   // (a re-upload reads the game's storage again: the original, not our icons)
-        static int n;
-        if (n++ < 4) rt_log("glyphs: 1024x1024 RGBA8 texture %#llx is not the button sheet (hash %016llx)",
-                            (unsigned long long)addr, (unsigned long long)hash);
-        dump("", addr, lin, row);
-        return 0;
-    }
-    if (!g_orig) {
-        g_orig = malloc((size_t)SHEET * SHEET * 4);
-        if (!g_orig) return 1;
-        for (uint32_t y = 0; y < SHEET; y++) memcpy(g_orig + (size_t)y * SHEET * 4, lin + (size_t)y * row, SHEET * 4);
-        glyph_font_set(menu_look_font_data());
-    }
-    for (uint32_t y = 0; y < SHEET; y++) memcpy(lin + (size_t)y * row, g_orig + (size_t)y * SHEET * 4, SHEET * 4);
-    int kind = glyphs_kind();
-    input_map_snapshot(&g_map);
+// The icons over the game's cells, in lin (which holds g_orig's texels): the cells drawn.
+static int redraw(uint8_t *lin, uint32_t row, int kind) {
     static GlyphCanvas cv;
     static const GlyphLook look = {{245, 245, 245}, {120, 120, 120}, {0, 0, 0}, 0.3f, 4};
     uint8_t cell[CELL * CELL * 4];
@@ -293,8 +280,86 @@ int glyphs_apply(uint64_t addr, int format, uint32_t w, uint32_t h, uint8_t *lin
             memcpy(lin + (size_t)(SHEET - 1 - (y0 + y)) * row + (size_t)x0 * 4, cell + (size_t)y * CELL * 4, CELL * 4);
         drawn++;
     }
+    return drawn;
+}
+
+// MKW_GLYPH_CACHE (default 0, on in the PS5 profile, cfg.c; "ab"): the redrawn sheet is kept with the glyphs_generation it was
+// drawn for, and an upload of the sheet with the same generation copies it instead of drawing the 40 cells again.
+// Why: each time the game's sheet is uploaded again (its texture made again after the governor's trim, its storage
+// written), the cells were drawn again with the same icons; in the 2-rally Knockout Tour baseline (m1pt0, 06/12/2026)
+// that was 5 uploads, each a 48-52 ms slot check under the texture lock on the replay thread ("slowest slot check
+// 49.9 ms" with "glyphs: button sheet ... 25 cells redrawn" before it), 5 of the 220 frames over 33.3 ms and 3 of the 12
+// over 42 ms. The copy is 4 MiB; the generation changes with the device, the controller's labels, the bindings and
+// the setting, so the icons stay those glyphs_generation asks for. Its 4 MiB come from the C heap once.
+static uint8_t *g_drawn;
+static uint32_t g_drawn_gen;
+static int g_drawn_ok;
+static PlatMutex g_apply_lock = PLAT_MUTEX_INIT;   // the sheet's statics: uploads may run on several threads
+
+static int g_cache_mode = -1;   // read once
+static int cache_mode(void) {
+    if (g_cache_mode < 0) g_cache_mode = rt_knob("GLYPH_CACHE", "0");
+    return g_cache_mode;
+}
+
+static void copy_rows(uint8_t *dst, uint32_t drow, const uint8_t *src, uint32_t srow) {
+    for (uint32_t y = 0; y < SHEET; y++) memcpy(dst + (size_t)y * drow, src + (size_t)y * srow, SHEET * 4);
+}
+
+static int apply_sheet(uint64_t addr, uint8_t *lin, uint32_t row);
+
+int glyphs_apply(uint64_t addr, int format, uint32_t w, uint32_t h, uint8_t *lin, uint32_t row) {
+    if ((format != FMT_RGBA8 && format != FMT_RGBA8_SRGB) || w != SHEET || h != SHEET || row < SHEET * 4) return 0;
+    uint64_t hash = 0xcbf29ce484222325ull;
+    for (uint32_t y = 0; y < SHEET; y++) hash = fnv1a(lin + (size_t)y * row, SHEET * 4, hash);
+    if (hash != SHEET_HASH_100 && hash != SHEET_HASH_180) {   // (a re-upload reads the game's storage again: the original, not our icons)
+        static int n;
+        if (n++ < 4) rt_log("glyphs: 1024x1024 RGBA8 texture %#llx is not the button sheet (hash %016llx)",
+                            (unsigned long long)addr, (unsigned long long)hash);
+        dump("", addr, lin, row);
+        return 0;
+    }
+    return apply_sheet(addr, lin, row);
+}
+
+// The sheet recognised: the icons drawn over it, or the cached drawing copied (tests/runtime/test_glyph_cache.py
+// drives this part with a synthetic sheet).
+static int apply_sheet(uint64_t addr, uint8_t *lin, uint32_t row) {
+    plat_mutex_lock(&g_apply_lock);
+    if (!g_orig) {
+        g_orig = malloc((size_t)SHEET * SHEET * 4);
+        if (!g_orig) {
+            plat_mutex_unlock(&g_apply_lock);
+            return 1;
+        }
+        copy_rows(g_orig, SHEET * 4, lin, row);
+        glyph_font_set(menu_look_font_data());
+    }
+    int kind = glyphs_kind();
+    int cache = RT_KNOB_ON(cache_mode());
+    uint32_t gen = cache ? glyphs_generation() : 0;
     static const char *const names[] = {"_nintendo", "_xbox", "_playstation", "_keyboard"};
-    rt_log("glyphs: button sheet %#llx: %s icons, %d cells redrawn", (unsigned long long)addr, names[kind] + 1, drawn);
+    if (cache && g_drawn_ok && gen == g_drawn_gen) {
+        copy_rows(lin, row, g_drawn, SHEET * 4);
+        static int said;
+        if (said++ < 16)
+            rt_log("glyphs: button sheet %#llx: %s icons from the cache (MKW_GLYPH_CACHE)", (unsigned long long)addr,
+                   names[kind] + 1);
+        plat_mutex_unlock(&g_apply_lock);
+        return 1;
+    }
+    uint64_t t0 = plat_now_ns();
+    copy_rows(lin, row, g_orig, SHEET * 4);
+    input_map_snapshot(&g_map);
+    int drawn = redraw(lin, row, kind);
+    double ms = (plat_now_ns() - t0) / 1e6;
+    if (cache) {
+        if (!g_drawn) g_drawn = malloc((size_t)SHEET * SHEET * 4);
+        if (g_drawn) copy_rows(g_drawn, SHEET * 4, lin, row), g_drawn_gen = gen, g_drawn_ok = 1;
+    }
+    plat_mutex_unlock(&g_apply_lock);
+    rt_log("glyphs: button sheet %#llx: %s icons, %d cells redrawn in %.1f ms", (unsigned long long)addr,
+           names[kind] + 1, drawn, ms);
     dump(names[kind], addr, lin, row);
     return 1;
 }

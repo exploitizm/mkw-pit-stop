@@ -33,6 +33,7 @@
 #include "nvn_tex.h"
 #include "vk.h"
 #include "vk_defaults.h"
+#include "vk_sparse_stale.h"
 #ifdef __PROSPERO__
 int sceKernelGetPageTableStats(int *cpu_total, int *cpu_free, int *gpu_total, int *gpu_free);
 #endif
@@ -63,10 +64,12 @@ typedef struct Slot {
     int32_t refs;                 // block bindings that name it
     int32_t reaps;                // frees queued behind a submission (slot_reap)
     int32_t written;              // a copy or a pass wrote into it (vk_sparse_written)
+    SparseOwner own;              // the block that bound it last (MKW_SPARSE_STALE, vk_sparse_stale.h)
 } Slot;
 
 typedef struct SparseImg {
     VkImage img;
+    uint64_t id;                  // never reused (a new image may get a destroyed one's address): SparseOwner.img
     uint64_t addr, size;          // NVN storage range
     VkImageAspectFlags aspect;
     VkFormat fmt;
@@ -132,6 +135,13 @@ static uint64_t order_val, order_submitted, bind_val;
 static int binary_pending;        // MKW_SPARSE_ORDER=0: a bind signalled bind_sem for the submission being made   // last value handed out; value of the last bind (0: none yet)
 static uint64_t sparse_va;   // address space the live sparse images reserve (their memory requirements' size)
 static int64_t n_slots, n_failed, n_binds, n_images, n_blocks, n_over, n_written, n_tail_writes, n_host_blocks;
+// MKW_SPARSE_STALE: request generations, blocks unbound as stale and the requests that did it; block binds and unbinds
+// issued; on the PS5 the page-table units vkQueueBindSparse took and gave back (both pools, across all binds).
+static uint32_t stale_gen;
+static int64_t stale_hit;   // blocks the current request made stale (sp_lock)
+static uint64_t img_ids;
+static int64_t n_stale, n_stale_reqs, n_bind_blocks, n_unbind_blocks;
+static int64_t pt_cpu_took, pt_cpu_gave, pt_gpu_took, pt_gpu_gave;
 static VmaAllocation *dying_tails;   // tail memory of destroyed images: freed behind the next submission
 static int ndying_tails, cdying_tails, ntail_pending;
 
@@ -473,8 +483,30 @@ static int run_len(const SparseImg *s, int k) {
     return run;
 }
 
-// Binds the Vulkan blocks inside page p of s to what the page maps now (sp_lock held).
-static void bind_page(VkCtx *c, SparseImg *s, uint64_t p) {
+// MKW_SPARSE_STALE=1 (default 0, on in the PS5 profile, cfg.c): a block whose slot a later whole-layer MapVirtual of
+// the same image bound again is unbound (vk_sparse_stale.h): the ring of terrain layers then keeps 5 layers bound per
+// array instead of every layer it ever held, and the PS5 gets their page-table units back. Off: every alias stays.
+static int stale_on(void) {
+    static int v = -1;
+    if (v < 0) {
+        const char *e = cfg_get("MKW_SPARSE_STALE");
+        v = e && *e && strcmp(e, "0") != 0;
+        if (e && *e && strcmp(e, "0") && strcmp(e, "1"))
+            rt_log("vk: sparse: MKW_SPARSE_STALE=%s is neither 0 nor 1: taken as 1", e);
+        if (v) rt_log("vk: sparse: old aliases of remapped layers are unbound (MKW_SPARSE_STALE)");
+    }
+    return v;
+}
+
+// A generation for one bulk request (or an image's first binds), never 0 (0: no claim, vk_sparse_stale.h).
+static uint32_t stale_next_gen(void) {
+    if (!++stale_gen) ++stale_gen;
+    return stale_gen;
+}
+
+// Binds the Vulkan blocks inside page p of s to what the page maps now (sp_lock held). gen: the bulk request this is
+// part of (MKW_SPARSE_STALE), 0 for none.
+static void bind_page(VkCtx *c, SparseImg *s, uint64_t p, uint32_t gen) {
     uint32_t layer = (uint32_t)(p / s->stride), rel = (uint32_t)(p % s->stride), l = 0;
     if (layer >= s->layers) return;   // the mip tails: never mapped by MKW
     while (l + 1 < s->nnvn && rel >= s->tile0[l + 1]) l++;
@@ -496,14 +528,22 @@ static void bind_page(VkCtx *c, SparseImg *s, uint64_t p) {
             if (s->bound[i]) slot_unref(s->bound[i]);
             s->bound[i] = want;
             mark_dirty(s, i);
+            uint32_t old;
+            if (want && stale_on() && sparse_stale_claim(&want->own, s->id, (uint32_t)i, gen, &old) &&
+                old < (size_t)s->layers * s->nblk && s->bound[old] == want) {
+                s->bound[old] = NULL;   // refs stay above 0: block i holds one
+                slot_unref(want);
+                mark_dirty(s, old);
+                n_stale++, stale_hit++;
+            }
         }
     }
 }
 
-static void bind_range(VkCtx *c, SparseImg *s, uint64_t lo, uint64_t hi) {
+static void bind_range(VkCtx *c, SparseImg *s, uint64_t lo, uint64_t hi, uint32_t gen) {
     if (lo < s->addr) lo = s->addr;
     if (hi > s->addr + s->size) hi = s->addr + s->size;
-    for (uint64_t a = lo & ~(uint64_t)(PAGE - 1); a < hi; a += PAGE) bind_page(c, s, (a - s->addr) / PAGE);
+    for (uint64_t a = lo & ~(uint64_t)(PAGE - 1); a < hi; a += PAGE) bind_page(c, s, (a - s->addr) / PAGE, gen);
 }
 
 static uint32_t tail_count(const SparseImg *s) {   // mip tails of s: one a layer, or one for all
@@ -578,6 +618,26 @@ uint64_t vk_sparse_bytes(void) {
 }
 
 static int order_on(void);
+
+// The PS5's free page-table units around each vkQueueBindSparse (RADV maps and unmaps the blocks in the call): what
+// the binds took and gave back, for the bind log line and the vram log. Another thread's mappings inside the call count
+// too (the call is short: 0.1-0.5 ms for the race's binds). Elsewhere: nothing.
+typedef struct { int cpu, gpu, ok; } PtUnits;
+static PtUnits pt_units(void) {
+#ifdef __PROSPERO__
+    int ct = 0, cf = 0, gt = 0, gf = 0;
+    if (!sceKernelGetPageTableStats(&ct, &cf, &gt, &gf)) return (PtUnits){cf, gf, 1};
+#endif
+    return (PtUnits){0, 0, 0};
+}
+static void pt_note(PtUnits a, PtUnits b) {
+    if (!a.ok || !b.ok) return;
+    int dc = a.cpu - b.cpu, dg = a.gpu - b.gpu;   // > 0: taken
+    if (dc > 0) pt_cpu_took += dc;
+    else pt_cpu_gave -= dc;
+    if (dg > 0) pt_gpu_took += dg;
+    else pt_gpu_gave -= dg;
+}
 
 // RADV on the PS5 binds sparse memory on the CPU (has_sparse_cpu_binds): vkQueueBindSparse first waits, on the calling
 // thread, until the GPU has run what the bind's wait semaphores stand for (radv_queue_submit_bind_sparse_memory in
@@ -924,11 +984,15 @@ int vk_sparse_create(const VkImageCreateInfo *ci0, const nvn_texdesc *d, uint64_
     if (s->tail_pending) ntail_pending++;
     n_images++;
     sparse_va += s->va_size;
-    // Coarse levels first, so a full budget leaves fine detail out rather than whole layers.
+    // Coarse levels first, so a full budget leaves fine detail out rather than whole layers. One generation for all of
+    // it: the order of the aliases already mapped is not known here, so none goes stale now; the next whole-layer
+    // request onto one of their pages makes the first one bound here stale.
+    s->id = ++img_ids;
+    uint32_t gen = stale_on() ? stale_next_gen() : 0;
     for (int l = (int)s->nlev - 1; l >= 0; l--)
         for (uint32_t y = 0; y < s->layers; y++) {
             uint64_t lo = s->addr + ((uint64_t)y * s->stride + s->tile0[l]) * PAGE;
-            bind_range(c, s, lo, lo + (uint64_t)s->tiles_x[l] * s->tiles_y[l] * PAGE);
+            bind_range(c, s, lo, lo + (uint64_t)s->tiles_x[l] * s->tiles_y[l] * PAGE, gen);
         }
     int64_t ni = n_images, ns = n_slots;
     sp_give();
@@ -995,11 +1059,25 @@ int vk_sparse_is(VkImage img) {
     return s != NULL;
 }
 
+// One MapVirtual request (vk_pool_map_virtual). A bulk one is a generation of its own for MKW_SPARSE_STALE.
 void vk_sparse_remap(uint64_t lo, uint64_t size) {
     sp_take();
     VkCtx *c = vk_ctx();
+    uint32_t gen = stale_on() && size >= (uint64_t)SPARSE_STALE_BULK * PAGE ? stale_next_gen() : 0;
     for (SparseImg *s = images; s; s = s->next)
-        if (lo < s->addr + s->size && s->addr < lo + size) bind_range(c, s, lo, lo + size);
+        if (lo < s->addr + s->size && s->addr < lo + size) {
+            stale_hit = 0;
+            bind_range(c, s, lo, lo + size, gen);
+            if (stale_hit) {
+                n_stale_reqs++;
+                if (n_stale_reqs <= 8 || !(n_stale_reqs & (n_stale_reqs - 1)))
+                    rt_log("vk: sparse: %lld blocks of %#llx (%ux%u layers %u) unbound: a request at +%#llx (%llu pages) "
+                           "mapped their memory again (MKW_SPARSE_STALE; %lld requests, %lld blocks so far)",
+                           (long long)stale_hit, (unsigned long long)s->addr, s->w, s->h, s->layers,
+                           (unsigned long long)(lo - s->addr), (unsigned long long)(size / PAGE),
+                           (long long)n_stale_reqs, (long long)n_stale);
+            }
+        }
     sp_give();
 }
 
@@ -1065,9 +1143,12 @@ void vk_sparse_vram_log(uint64_t frame) {
     const double M = 1048576.0;
     uint64_t slot_sz = blocks ? blocks->slot_size : 65536ull;
     rt_log("mem: sparse frame %llu: %lld blocks (%.0f MiB), %lld slots (%.0f MiB, %lld written), tails %.0f MiB; "
+           "stale %lld blocks in %lld requests, binds pt cpu +%lld/-%lld gpu +%lld/-%lld; "
            "sampled active<=60f %llu imgs/%llu blks (L0 %llu), idle>60f %llu imgs/%llu blks (L0 %llu), never %llu imgs/%llu blks (L0 %llu)%s",
            (unsigned long long)frame, (long long)n_blocks, (double)n_blocks * BLOCK_SLOTS * slot_sz / M,
            (long long)n_slots, (double)n_slots * slot_sz / M, (long long)n_written, tail_bytes / M,
+           (long long)n_stale, (long long)n_stale_reqs, (long long)pt_cpu_took, (long long)pt_cpu_gave,
+           (long long)pt_gpu_took, (long long)pt_gpu_gave,
            (unsigned long long)act_i, (unsigned long long)act_s, (unsigned long long)act_l0,
            (unsigned long long)idle_i, (unsigned long long)idle_s, (unsigned long long)idle_l0,
            (unsigned long long)nev_i, (unsigned long long)nev_s, (unsigned long long)nev_l0, top);
@@ -1225,6 +1306,8 @@ VkSparseOrder vk_sparse_order(uint64_t fence, int binds) {
             for (int k = 0; k < s->ndl;) {
                 int run = merge ? run_len(s, k) : 1;
                 run1 += run == 1, run_max = run > run_max ? run : run_max;
+                if (s->bound[s->dl[k]]) n_bind_blocks += run;
+                else n_unbind_blocks += run;
                 bb[nb++] = make_bind(s, s->dl[k], (uint32_t)run);
                 for (int j = 0; j < run; j++) s->dirty[s->dl[k + j]] = 0;
                 k += run;
@@ -1252,7 +1335,9 @@ VkSparseOrder vk_sparse_order(uint64_t fence, int binds) {
         if (on_ && cpu_wait_mode() == 2) cpu_wait(c, wait);
         uint64_t t0 = plat_now_ns();
         const char *prev = hang_mark_val("sparse: vkQueueBindSparse", sig);
+        PtUnits pt0 = pt_units();
         VkResult r = vkQueueBindSparse(c->gfx_queue, 1, &bi, VK_NULL_HANDLE);
+        pt_note(pt0, pt_units());
         hang_mark(prev);
         if (r == VK_SUCCESS && on_) vk_sparse_order_submitted(sig);
         uint64_t dt = plat_now_ns() - t0;
@@ -1269,9 +1354,12 @@ VkSparseOrder vk_sparse_order(uint64_t fence, int binds) {
         bind_ns += dt;
         if (calls <= 4 || !(calls & (calls - 1)))
             rt_log("vk: sparse bind %lld: %d blocks in %d images as %d binds (%d single, longest %d; %lld blocks so far, "
-                   "%lld slots live, %lld MiB, %lld written), %.1f ms in the call (%.1f so far)", (long long)calls, blocks,
-                   ni, nb, run1, run_max, (long long)n_binds, (long long)n_slots, (long long)(n_slots * 65536 >> 20),
-                   (long long)n_written, dt / 1e6, bind_ns / 1e6);
+                   "%lld slots live, %lld MiB, %lld written), %.1f ms in the call (%.1f so far); blocks bound %lld, "
+                   "unbound %lld, stale %lld; page tables in the calls cpu +%lld/-%lld gpu +%lld/-%lld",
+                   (long long)calls, blocks, ni, nb, run1, run_max, (long long)n_binds, (long long)n_slots,
+                   (long long)(n_slots * 65536 >> 20), (long long)n_written, dt / 1e6, bind_ns / 1e6,
+                   (long long)n_bind_blocks, (long long)n_unbind_blocks, (long long)n_stale, (long long)pt_cpu_took,
+                   (long long)pt_cpu_gave, (long long)pt_gpu_took, (long long)pt_gpu_gave);
         if (blocks >= 256) census_locked("after a bind of 256 blocks or more");
         if (blocks >= 256) log_bind = 1;
         free(ib);
@@ -1362,6 +1450,8 @@ void vk_sparse_shutdown(void) {
     order_val = bind_val = sparse_va = 0;
     binary_pending = 0;
     n_slots = n_failed = n_binds = n_images = n_blocks = n_over = n_written = n_tail_writes = n_host_blocks = 0;
+    n_stale = n_stale_reqs = n_bind_blocks = n_unbind_blocks = stale_hit = 0;
+    pt_cpu_took = pt_cpu_gave = pt_gpu_took = pt_gpu_gave = 0;
     memset(lanes, 0, sizeof lanes);
     lane_at = 0;
     plat_mutex_unlock(&sp_lock);

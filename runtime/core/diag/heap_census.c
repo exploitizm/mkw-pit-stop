@@ -25,6 +25,7 @@
 
 #include "cfg.h"
 #include "heap_census.h"
+#include "texheap_hooks.h"
 #include "host.h"
 #include "version.h"
 #include "platform/platform.h"
@@ -268,6 +269,18 @@ static void texheap_census(void) {
         rt_log("census:   blocks marked %#010x: %llu, %.1f MiB, of it backed %.1f MiB%s", m[k].magic,
                (unsigned long long)m[k].n, m[k].bytes / M, m[k].backed / M,
                m[k].magic == TEXHEAP_FREE_MAGIC ? " (the mark a reset gives the free block)" : "");
+    if (texheap_hooks_ready()) {
+        TexHeapHookStats st;
+        texheap_hooks_stats(&st);
+        uint64_t ctrl_free = 0;
+        (void)rd(h + 0x1bd8, &ctrl_free);
+        rt_log("census:   texheap hooks: free_units=%llu (%.1f MiB vs ctrl free_bytes %.1f MiB) "
+               "allocs=%llu frees=%llu discarded=%.1f MiB (%llu 2M) gen_skips=%llu ser_defers=%llu partial_skips=%llu",
+               (unsigned long long)st.currently_free_units, (st.currently_free_units * TEXHEAP_UNIT_SIZE) / M,
+               ctrl_free / M, (unsigned long long)st.allocs, (unsigned long long)st.frees, st.discard_bytes / M,
+               (unsigned long long)st.discard_2m_chunks, (unsigned long long)st.gen_skips,
+               (unsigned long long)st.serial_defers, (unsigned long long)st.partial_skips);
+    }
 }
 
 static void census_thread(void *arg) {

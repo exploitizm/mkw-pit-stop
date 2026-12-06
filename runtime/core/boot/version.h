@@ -65,6 +65,8 @@ typedef struct {
     uint64_t ai_driver_thunk;     // delegate invoker that inlines ai_driver_update when [x0+0x40]==ai_driver_update
     uint64_t com_level_set;       // SetComLevel(com_level_ctrl, int level): 0=Almighty .. 9=Easy3
     uint64_t survival_checkpoint; // AIRaceSurvivalRankChecker vtable +c8: checkpoint pass and dropout queue
+    // Event-driven texture-heap hooks (core/diag/texheap_hooks.c, set texheap, MKW_TEXHEAP_HOOKS; 1.8.0)
+    uint64_t texheap_init_fn, texheap_free_fn, texheap_alloc_fn;
     RtRaceEvent race_events[RT_RACE_EVENTS];   // race_scene.c; none: 20 and 15 fps apply everywhere
     // sdk offsets: the NVN2 driver's proc table (tools/gpu/nvn2_procs.py TABLES, the same rows)
     uint64_t sdk_name_pool, sdk_name_offsets, sdk_pointers;

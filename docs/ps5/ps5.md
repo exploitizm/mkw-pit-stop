@@ -53,8 +53,8 @@ direct memory without expanding the 16384-unit CPU page-table pool, the setting 
 
 Every ordinary mapping costs one CPU unit per 2 MiB of VA, whatever its memory type, protection, aliasing or
 `sceKernelMapDirectMemory2` (`klog-probe-pt6`), and a GPU read of reserved, unmapped VA ends the title
-(`GPU_FAULT_PAGE_FAULT_ASYNC`). RADV maps its 2 MiB zero block over all unbound sparse VA, so one 8192x8192x68 array
-costs 2,903 units. In run 8 the game held four of them (11,612 units), asked for two more and died with the pool at
+(`GPU_FAULT_PAGE_FAULT_ASYNC`). RADV mapped its 2 MiB zero block over all unbound sparse VA, so one 8192x8192x68 array
+cost 2,903 units (before the PRT arena below). In run 8 the game held four of them (11,612 units), asked for two more and died with the pool at
 106 units free. Two leads remain, both measured by `tools/ps5/page_table_probe.c`:
 
 - **AMM** (libSceAmpr). The title's AMM VA range (512 GiB, `[Amm config]`) comes from
@@ -71,6 +71,19 @@ costs 2,903 units. In run 8 the game held four of them (11,612 units), asked for
   unmapped writes are dropped, and mapped 64 KiB pages work normally (1 CPU unit per 2 MiB touched). Clearing an
   aperture with `sceKernelSetPrtAperture(id, (void *)1, 0)` returns `0x80020016` (EINVAL), so an aperture is set once
   per process and never cleared.
+
+RADV now keeps sparse images in such an aperture (`tools/ps5/ps5_mesa-prt-sparse-arena.patch`): creating the arrays
+costs nothing (the M1 baseline run, 06/12/2026: 201 sparse creates, 21 GiB, +1 unit), and each bind maps a block's
+memory at its place, so every 2 MiB of the arena with a block bound in it holds one CPU and one GPU unit; an unbind
+unmaps it again. The binds then drained the units in a Knockout Tour (+573 GPU, +574 CPU a minute) because of how the
+game streams its terrain arrays: their texels sit in a ring of 5 physical layers, a layer the course needs next is
+mapped whole onto one ring entry (one `MapVirtual` request of 1,344 pages for the BC6H array, 336 for the ASTC ones),
+and the layer that held the entry is never unmapped (`build/cap/booth`: layers 28-30 onto the pages of layers 12-15;
+"0.0 MiB unmapped" in every MapVirtual log line). The bound blocks grew by 2 layers per array every 20-40 s with no
+new slot. `MKW_SPARSE_STALE=1` unbinds a layer whose pages a later whole-layer request maps again in the same image
+(`runtime/gfx/vk/tex/vk_sparse_stale.h`); on the console the old layer reads the new one's texels, which the game no
+longer samples. On in the PS5 profile: a Knockout Tour (T-005, 06/12/2026) drained CPU units at -27 a minute instead of
+-238 and GPU units at -15 instead of -229, and the user watched it clean; off elsewhere.
 
 ShadowMountPlus keeps its own copy of `sce_sys` once a title is registered (`/user/app/<title>/sce_sys`), and the
 launcher reads that copy. `tools/ps5/deploy.py` refreshes its `param.json` and `icon0.png` (the home screen icon)
