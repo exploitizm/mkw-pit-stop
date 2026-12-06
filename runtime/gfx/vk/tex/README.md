@@ -15,6 +15,7 @@ sparse and precomputed BC7.
 | `vk_tex_evict.c` | Image destruction, freed entries (kept up to a cap; past it, those a later image was written over go: `MKW_TEX_OVERWRITTEN`), eviction under memory pressure and the list of textures the GPU wrote |
 | `vk_tex_upload.c` | Uploads with deswizzle and ASTC, and the check of whether the storage changed |
 | `vk_tex_alias.c` | Storage aliases (`MKW_TEX_ALIAS`) and GPU writes to mirrored textures |
+| `vk_tex_move.c` | Textures the game moves to other storage (its texture heap's compaction) keep their image: a released entry whose image is its last upload takes the new address when the new storage hashes the same (`MKW_TEX_MOVE`, off; `count` only counts); a candidate is held from the release sweep for 10 frames under a 64 MiB cap, as the second hop of a move comes 4 or more frames after the first |
 | `vk_tex_slots.c` | Texture and sampler descriptor slots, and the VkSamplers |
 | `vk_tex_slot_pages.h` | The texture slot table in fixed 1,024-slot pages by id: no contiguous block larger than a page (the doubled array asked the PS5 heap for 48/96 MiB in one piece), slots never move |
 | `vk_tex_texel.c` | ReadTexels / WriteTexels |

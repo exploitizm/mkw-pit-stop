@@ -87,6 +87,10 @@ typedef struct Tex {
     size_t rb_size;
     uint64_t rb_fence;            // the submission whose last write of the image the buffer's copy follows (0: none)
     uint64_t rb_other;            // the newest submission with another GPU write of the image (not a dispatch)
+    struct Tex *mv_next;          // MKW_TEX_MOVE: while released and adoptable, its bucket of the candidate index
+    uint64_t mv_dh;               // the hash of its key without the address (the bucket)
+    uint64_t mv_frame;            // the frame it went into the index
+    uint8_t mv_in;                // in the candidate index (vk_tex_move.c)
 } Tex;
 
 // A slot keeps what vk_texture_by_id resolved for it, so a draw binding skips the key lookup and the address chain: the
@@ -346,6 +350,21 @@ int gpu_base_kept(const Tex *e);     // those bytes unchanged since: 1; changed:
 int rewritten_since_gpu(const Tex *e);   // the CPU rewrote e's storage after its GPU write: that render is not written back
 extern uint64_t trace_addr;
 int tracing(uint64_t addr);
+
+// vk_tex_move.c: textures the game moved to other storage keep their image (MKW_TEX_MOVE), tex_lock held throughout
+int tex_move_index_on(void);   // candidates are indexed (on, "ab" or "count")
+void tex_move_index(Tex *e);   // e was just released: a candidate when its image still holds its last upload's bytes
+void tex_move_unindex(Tex *e);   // e leaves the released list (rel_unlink)
+int tex_move_held(const Tex *e);   // a young candidate the release sweep's caps leave alone (out of memory still takes it)
+void tex_move_revived(Tex *e);   // e is taken back at its own key (before rel_unlink)
+int tex_move_adopting(void);   // a hit is adopted now (on, or "ab" in a B block)
+// The candidates with k's descriptor whose last upload hashed h: up to max of their hashes into hs (precheck snapshot)
+int tex_move_hashes(const TexKey *k, uint64_t *hs, int max);
+// For a new entry at k (nothing live at its address): a released entry of the same descriptor whose image holds the
+// bytes now in t's storage, taken out of the cache and re-keyed to k, or NULL. *g0 / *h: the write generation peeked
+// before the hash and the hash; with have_h they are given (taken by the caller in that order), else taken here.
+// The caller puts it in by_key / by_addr and then calls tex_made_publish(e, *g0, *h).
+Tex *tex_move_take(const tex_t *t, const TexKey *k, uint32_t *g0, uint64_t *h, int have_h);
 
 // vk_tex_alias.c: aliases (MKW_TEX_ALIAS) and GPU writes into mirrored storage
 enum { WB_SMALL = 64 << 10 };
