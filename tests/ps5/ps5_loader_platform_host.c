@@ -987,6 +987,52 @@ static void test_guest_slab(uint64_t base) {
     puts("guest slab: top-down slabs keep low direct memory free, best-fit packing returns emptied slabs, commit_run and fragmented fallback release cleanly");
 }
 
+// MKW_DMEM_BESTFIT: with a small free area low and a large one at the top, a new guest slab goes into the small one
+// (the old placement steps down from the top, into the large one), and an area taken since the scan is a miss that
+// falls back to the old placement.
+static void test_dmem_bestfit(uint64_t base) {
+    assert(allocations == 0);
+    assert(!plat_mem_commit_run_mode(0));
+    int64_t foreign = -1, stolen = -1;
+    assert(!sceKernelAllocateDirectMemory(4 * UNIT, 8 * UNIT, 4 * UNIT, UNIT, PS5_KERNEL_DIRECT_TYPE_CPU, &foreign));
+    assert(foreign == 4 * UNIT);   // free: [0, 4) and [8, 16)
+    assert(!plat_mem_dmem_bestfit_mode(1));
+    assert(!plat_mem_guest_slab_mode(1));
+    assert(plat_mem_dmem_free_total() == 12 * UNIT);   // the governor's scan lists the areas
+    assert(plat_mem_commit(base, UNIT));
+    *(volatile uint8_t *)(uintptr_t)base = 0x5a;
+    for (int u = 0; u < 4; u++) assert(units[u]);
+    for (int u = 8; u < 16; u++) assert(!units[u]);
+    uint64_t bf[3];
+    ps5_mem_dmem_bestfit_stats(bf);
+    assert(bf[0] == 1 && bf[1] == 0 && bf[2] == 2);
+    char out[768];
+    plat_mem_backed_summary(out, sizeof out);
+    assert(strstr(out, "best fit 1 placed (0 listed areas found taken, 1 listed)"));   // its own scan
+    assert(strstr(out, "by size: 0 MiB in 1 <2"));
+    assert(plat_mem_decommit(base, UNIT));
+    plat_mem_guest_slab_trim();
+    assert(allocations == 4);
+
+    // A listed area taken since the scan: one miss, then the old placement (the top of [8, 16)).
+    assert(plat_mem_dmem_free_total() == 12 * UNIT);
+    assert(!sceKernelAllocateDirectMemory(0, 4 * UNIT, 4 * UNIT, UNIT, PS5_KERNEL_DIRECT_TYPE_CPU, &stolen));
+    assert(plat_mem_commit(base, UNIT));
+    *(volatile uint8_t *)(uintptr_t)base = 0x5b;
+    ps5_mem_dmem_bestfit_stats(bf);
+    assert(bf[1] >= 1);
+    for (int u = 12; u < 16; u++) assert(units[u]);
+    assert(*(volatile uint8_t *)(uintptr_t)base == 0x5b);
+    assert(plat_mem_decommit(base, UNIT));
+    plat_mem_guest_slab_trim();
+    assert(!sceKernelReleaseDirectMemory(stolen, 4 * UNIT));
+    assert(!sceKernelReleaseDirectMemory(foreign, 4 * UNIT));
+    assert(!plat_mem_guest_slab_mode(0));
+    assert(!plat_mem_dmem_bestfit_mode(0));
+    assert(allocations == 0);
+    puts("dmem best fit: a new slab fills the small free area and leaves the large one whole; a stale listing falls back");
+}
+
 static void test_memory(void) {
     uint64_t boundary = sample + UNIT, tail = boundary - PAGE;
     uint64_t alias_end = RT_ALIAS_BASE + RT_ALIAS_SIZE;
@@ -1158,6 +1204,7 @@ static void test_memory(void) {
     test_state_decommit_race(RT_ALIAS_BASE + 128 * UNIT);
     test_commit_run_concurrent(RT_ALIAS_BASE + 136 * UNIT);
     test_guest_slab(RT_ALIAS_BASE + 144 * UNIT);
+    test_dmem_bestfit(RT_ALIAS_BASE + 144 * UNIT);
     test_pack_watch(RT_ALIAS_BASE + 24 * UNIT);
     test_cold_census(RT_ALIAS_BASE + 32 * UNIT);
     test_prot_watch_subpage(RT_ALIAS_BASE + 48 * UNIT);

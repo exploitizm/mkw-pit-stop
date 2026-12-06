@@ -111,6 +111,13 @@ int ps5_mem_dmem_zone(int on);         // MKW_DMEM_ZONE: small units from the to
 int ps5_mem_guest_slab(int on);        // MKW_GUEST_SLAB: 2 MiB top-down physical slabs for 64 KiB guest units
 void ps5_mem_guest_slab_trim(void);    // release cached empty guest slabs back to direct memory
 void ps5_mem_guest_slab_stats(uint64_t out[5]);   // active slabs, free units in partial, os allocs, os frees, fallbacks
+int64_t ps5_mem_guest_slab_floor(void);   // the lowest slab placed by stepping down (-1: none yet)
+int ps5_mem_dmem_bestfit(int on);     // MKW_DMEM_BESTFIT: slabs and high-zone pieces into the smallest free area first
+int ps5_mem_dmem_bestfit_on(void);
+// The free areas a scan found ({first byte, bytes} each; scratch: n entries), kept for MKW_DMEM_BESTFIT's placement.
+void ps5_mem_dmem_holes_publish(const int64_t (*areas)[2], int n, uint64_t *scratch);
+// MKW_DMEM_BESTFIT's placements, listed areas found taken since, and areas the last scan listed.
+void ps5_mem_dmem_bestfit_stats(uint64_t out[3]);
 int ps5_mem_commit_run_mode(int on);   // MKW_COMMIT_RUN: ps5_mem_commit_run allowed
 bool ps5_mem_commit_run_on(void);
 uint64_t ps5_mem_fill_window_flushes(void);   // since the last call

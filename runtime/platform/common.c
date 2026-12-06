@@ -171,6 +171,7 @@ __attribute__((weak)) int plat_mem_decommit_run_mode(int on) { (void)on; return 
 __attribute__((weak)) int plat_mem_fill_window_mode(int on) { (void)on; return -1; }
 __attribute__((weak)) int plat_mem_dmem_zone_mode(int on) { (void)on; return -1; }
 __attribute__((weak)) int plat_mem_guest_slab_mode(int on) { (void)on; return -1; }
+__attribute__((weak)) int plat_mem_dmem_bestfit_mode(int on) { (void)on; return -1; }
 __attribute__((weak)) void plat_mem_guest_slab_trim(void) {}
 __attribute__((weak)) void *plat_mem_alloc_host(size_t bytes, uint64_t *token) {
     if (token) *token = 0;
@@ -274,6 +275,9 @@ __attribute__((weak)) void plat_thread_background(void) {}
 __attribute__((weak)) uint64_t plat_cpu_fast(void) { return ~0ull; }
 __attribute__((weak)) void plat_heap_trim(void) {}
 __attribute__((weak)) int plat_heap_trim_available(void) { return 1; }
+__attribute__((weak)) int plat_heap_guard(uint64_t largest, char *note, size_t cap) {
+    return (void)largest, (void)note, (void)cap, 0;
+}
 __attribute__((weak)) int plat_guest_affinity(uint64_t mask) { (void)mask; return 0; }
 // For plat_sample_stacks' emit callback (sigsample.c sets them before each call): the thread's CPU time in ns at its
 // answer (-1: it did not answer, so it got no CPU) and the CPU it answered on (-1 unknown). Here, so every platform has

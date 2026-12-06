@@ -623,6 +623,9 @@ static uint64_t pack_step(uint64_t avail) {
 // MKW_BENCH's memory report (core/diag/bench_mem.c): governor passes by level, what they freed and out-of-memory
 // reliefs since start (vk_mem_pressure, with the staging uploads deferred below).
 static volatile uint64_t gov_soft_n, gov_hard_n, gov_freed_bytes, relieve_n;
+static volatile uint64_t gov_frag_n;   // frag passes (counted in gov_soft_n too)
+// At most this often, a frag pass empties mir_pool blocks (the same 2 s as MKW_GOV_COMPACT allows).
+#define FRAG_COMPACT_MS 2000u
 
 // MKW_OOM_WAIT (default 1; ps5_guest_memory.c): a guest fault that found no direct memory sets oom_req and waits; the
 // next tick (every 200 ms when memory is that low) takes it as an emergency: the hard level whatever the counts say, and
@@ -683,13 +686,27 @@ void vk_mem_governor(int force) {
         if (t != UINT64_MAX && t > avail) total = t;
     }
     int hard = oom || (by_total ? total < DMEM_HARD_BYTES || avail < DMEM_FLOOR_BYTES : avail < DMEM_HARD_BYTES);
-    if (!hard && total >= DMEM_SOFT_BYTES) {
+    // MKW_GOV_FRAG (default 0, on in the PS5 profile, cfg.c; "ab" to compare): a pass that is hard only because the
+    // largest free area is under DMEM_FLOOR_BYTES, with DMEM_HARD_BYTES or more free in all, is a "frag" pass: the
+    // soft level's steps, the guest slabs' empty cache given back and, every FRAG_COMPACT_MS, mir_pool's coldest
+    // least-filled blocks emptied (vk_texture_compact_mir), which is what returns whole blocks to direct memory. Not
+    // the hard level's texture, sparse and shadow trims: what they free stays in VMA's blocks. T-003 (06/12/2026):
+    // 1,835 of its 3,857 logged hard passes were such, trimmed 14.4 GB of textures and moved the largest area +0.11 MiB
+    // on average (16 MiB or more in 5 of them). And a small largest area no longer fails an allocation by itself: the
+    // title heap grows in pieces that fit (MKW_HEAP_GRAIN), and RADV splits a block over 2 MiB when no area holds it
+    // (radv_ps5_memory_alloc_chunked).
+    static int gov_frag = -1;
+    if (gov_frag < 0) gov_frag = rt_knob("GOV_FRAG", "0");
+    int frag = hard && !oom && by_total && total >= DMEM_HARD_BYTES && RT_KNOB_ON(gov_frag);
+    if (frag) hard = 0;
+    if (!hard && !frag && total >= DMEM_SOFT_BYTES) {
         vk_mem_shadow_shed(0);
         return;
     }
     uint64_t rel_freed = 0, hr_freed = 0, trim_freed = 0, sp_freed = 0, sh_freed = 0, h0_freed = 0, zero_freed = 0,
              zero_scanned = 0, pk_freed = 0;
     const char *level;
+    uint32_t frag_emptied = 0;
     uint64_t t0 = plat_now_ns(), zero_ns = 0;
     int ab_side = rt_ab();
     if (hard) {
@@ -752,11 +769,20 @@ void vk_mem_governor(int force) {
         zero_freed = plat_mem_reclaim_zeros(256ull << 20, &zero_scanned, RT_KNOB_ON(zcache));
         zero_ns = plat_now_ns() - z0;
     } else {
-        level = "soft";
+        level = frag ? "frag" : "soft";
         rel_freed = vk_texture_trim_released(GOV_REL_SOFT) + vk_texture_rt_recycle_sweep_idle();
         hr_freed = vk_headroom_shed();
         if (!force) pk_freed = pack_step(by_total ? total : avail);
         sh_freed = shadow_trim(128ull << 20);
+        if (frag) {
+            static uint64_t frag_compact_at;
+            plat_mem_guest_slab_trim();
+            if (!force && t0 - frag_compact_at >= FRAG_COMPACT_MS * 1000000ull) {
+                frag_compact_at = t0;
+                frag_emptied = vk_texture_compact_mir(4);
+            }
+            __atomic_add_fetch(&gov_frag_n, 1, __ATOMIC_RELAXED);
+        }
     }
     uint64_t after = plat_mem_dmem_avail();
     perf_ledger(PERF_LG_GOV, plat_now_ns() - t0);
@@ -764,6 +790,15 @@ void vk_mem_governor(int force) {
     __atomic_add_fetch(&gov_freed_bytes,
                        rel_freed + hr_freed + trim_freed + sp_freed + sh_freed + h0_freed + zero_freed + pk_freed,
                        __ATOMIC_RELAXED);
+    if (frag_emptied) {
+        static volatile int32_t frag_logs;
+        int32_t n = plat_inc32(&frag_logs);
+        if (n <= 16 || !(n & (n - 1)))
+            rt_log("vk: memory governor (frag): largest free area %llu MiB with %llu MiB free: %u mir_pool blocks "
+                   "emptied, now %llu MiB (%llu frag passes)", (unsigned long long)(avail >> 20),
+                   (unsigned long long)(total >> 20), frag_emptied, (unsigned long long)(after >> 20),
+                   (unsigned long long)__atomic_load_n(&gov_frag_n, __ATOMIC_RELAXED));
+    }
     if (rel_freed || hr_freed || trim_freed || sp_freed || sh_freed || h0_freed || zero_freed || pk_freed ||
         (__atomic_add_fetch(&idle_logs, 1, __ATOMIC_RELAXED) % 60) == 1)
         rt_log("vk: memory governor (%s): dmem=%llu->%llu MiB (all free %llu), freed rel=%.1f headroom=%.1f pack=%.1f trim=%.1f sparse=%.1f shadow=%.1f heap0=%.1f zero=%.1f (scanned=%.1f) MiB; %.2f ms (zero scan %.2f) ab=%c",

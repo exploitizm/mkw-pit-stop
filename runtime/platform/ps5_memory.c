@@ -69,7 +69,82 @@ static void dmem_high_note_free(int64_t phys) {
     if (target > cur) __atomic_compare_exchange_n(&dmem_hi_hint, &cur, target, 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED);
 }
 
+// ---- MKW_DMEM_BESTFIT (default 0, on in the PS5 profile, cfg.c; ps5_mem_dmem_bestfit): the guest's slabs and the high
+// zone's allocations go first into the smallest free area of direct memory they fit in, from the free areas the
+// governor's scan last found (ps5_guest_memory.c dmem_free_scan, every governor tick while under 1.5 GiB is free).
+// Why: once the top of direct memory is full, both of them placed each new piece "flush against the top of the largest
+// free area" below their floor, and then stepped down inside it: worst fit, which takes the area apart 2 MiB at a time
+// while the hundreds of smaller areas stay empty. wave1-ctl (T-008, 06/12/2026): slabs 2,610 -> 2,671 (+122 MiB) over
+// its last minute while the largest area fell 18 -> 12 -> 6 MiB, with 852-1,003 MiB free in 302-313 areas (3 MiB each
+// on average). The title heap's grow (16 MiB) and RADV's unchunked allocations need that area; a 64 KiB unit or a
+// 2 MiB slab fits in the small ones. The table is only a hint: an area taken since the scan is a failed call (dropped
+// from the table, DMEM_BF_MISSES at most per allocation), and the old placement follows.
+// Lock-free (atomics only, no allocation): slab_alloc_from_os runs in the fault handler.
+#define DMEM_HOLES 512
+#define DMEM_BF_MISSES 4
+static uint64_t dmem_holes[DMEM_HOLES];   // (first 64 KiB unit << 32) | units, by size at publish; 0 when used up
+static volatile int bf_on;
+static uint64_t bf_st_takes, bf_st_misses, bf_st_published;
+
+int ps5_mem_dmem_bestfit(int on) {
+    __atomic_store_n(&bf_on, on ? 1 : 0, __ATOMIC_RELEASE);
+    if (!on)
+        for (int i = 0; i < DMEM_HOLES; i++) __atomic_store_n(&dmem_holes[i], 0, __ATOMIC_RELAXED);
+    return 0;
+}
+
+int ps5_mem_dmem_bestfit_on(void) { return __atomic_load_n(&bf_on, __ATOMIC_ACQUIRE); }
+
+static int hole_by_size(const void *a, const void *b) {
+    uint32_t x = (uint32_t)*(const uint64_t *)a, y = (uint32_t)*(const uint64_t *)b;
+    return x < y ? -1 : x > y;
+}
+
+// The scan's free areas, [lo, lo + size) in bytes: the DMEM_HOLES smallest, smallest first. scratch holds n entries.
+void ps5_mem_dmem_holes_publish(const int64_t (*areas)[2], int n, uint64_t *scratch) {
+    if (!__atomic_load_n(&bf_on, __ATOMIC_ACQUIRE)) return;
+    int m = 0;
+    for (int i = 0; i < n; i++) {
+        uint64_t lo = (uint64_t)areas[i][0] / PS5_MEM_UNIT, units = (uint64_t)areas[i][1] / PS5_MEM_UNIT;
+        if (units && lo <= UINT32_MAX && units <= UINT32_MAX) scratch[m++] = lo << 32 | units;
+    }
+    qsort(scratch, (size_t)m, sizeof *scratch, hole_by_size);
+    for (int i = 0; i < DMEM_HOLES; i++) __atomic_store_n(&dmem_holes[i], i < m ? scratch[i] : 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&bf_st_published, (uint64_t)m, __ATOMIC_RELAXED);
+}
+
+// bytes at align in the smallest listed area that holds them, at its top (what is left stays one area below it).
+static int dmem_bestfit_take(size_t bytes, size_t align, int64_t *phys) {
+    if (!__atomic_load_n(&bf_on, __ATOMIC_ACQUIRE) || !bytes || !align) return -1;
+    int misses = 0;
+    for (int i = 0; i < DMEM_HOLES && misses < DMEM_BF_MISSES; i++) {
+        uint64_t e = __atomic_load_n(&dmem_holes[i], __ATOMIC_RELAXED);
+        if (!e) continue;
+        int64_t lo = (int64_t)(e >> 32) * (int64_t)PS5_MEM_UNIT, hi = lo + (int64_t)(uint32_t)e * (int64_t)PS5_MEM_UNIT;
+        int64_t hi_al = hi / (int64_t)align * (int64_t)align, lo_al = hi_al - (int64_t)bytes;
+        if (lo_al < lo) continue;   // too small (or no aligned piece): a larger area further on
+        if (!sceKernelAllocateDirectMemory(lo_al, hi_al, bytes, align, PS5_KERNEL_DIRECT_TYPE_CPU, phys)) {
+            uint64_t rest = (uint64_t)(lo_al - lo) / PS5_MEM_UNIT;
+            __atomic_compare_exchange_n(&dmem_holes[i], &e, rest ? ((e >> 32) << 32 | rest) : 0, 0, __ATOMIC_RELAXED,
+                                        __ATOMIC_RELAXED);
+            __atomic_add_fetch(&bf_st_takes, 1, __ATOMIC_RELAXED);
+            return 0;
+        }
+        __atomic_compare_exchange_n(&dmem_holes[i], &e, 0, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED);   // taken since
+        __atomic_add_fetch(&bf_st_misses, 1, __ATOMIC_RELAXED);
+        misses++;
+    }
+    return -1;
+}
+
+void ps5_mem_dmem_bestfit_stats(uint64_t out[3]) {
+    out[0] = __atomic_load_n(&bf_st_takes, __ATOMIC_RELAXED);
+    out[1] = __atomic_load_n(&bf_st_misses, __ATOMIC_RELAXED);
+    out[2] = __atomic_load_n(&bf_st_published, __ATOMIC_RELAXED);
+}
+
 static int alloc_dmem_high(size_t bytes, size_t align, int64_t *phys) {
+    if (!dmem_bestfit_take(bytes, align, phys)) return 0;
     int64_t total = sceKernelGetDirectMemorySize();
     int64_t step = (int64_t)DMEM_HIGH_STEP;
     if ((!__atomic_load_n(&dz_on, __ATOMIC_ACQUIRE) && !__atomic_load_n(&slab_on, __ATOMIC_ACQUIRE)) || total < step * 2)
@@ -231,6 +306,16 @@ static int slab_alloc_from_os(int64_t *base) {
             return PS5_MEM_BAD_REQUEST;
         }
         __atomic_compare_exchange_n(&slab_hi_hint, &hint, -1, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED);
+    }
+    // MKW_DMEM_BESTFIT: the smallest free area a slab fits in, before fast path 2's largest area of [floor, top) and
+    // the obstacle path's largest area below floor. floor stays: the next step down starts where the slabs are packed.
+    if (!dmem_bestfit_take(PS5_SLAB_BYTES, PS5_SLAB_BYTES, base)) {
+        if ((*base >> PS5_SLAB_SHIFT) < PS5_SLAB_MAX) {
+            __atomic_add_fetch(&slab_st_os_allocs, 1, __ATOMIC_RELAXED);
+            return 0;
+        }
+        sceKernelReleaseDirectMemory(*base, PS5_SLAB_BYTES);
+        return PS5_MEM_BAD_REQUEST;
     }
     // Fast path 2: refill any freed slab hole in [floor, top) top-down before marching floor downward into VMA.
     if (floor < top) {
@@ -456,6 +541,8 @@ int ps5_mem_guest_slab(int on) {
     }
     return 0;
 }
+
+int64_t ps5_mem_guest_slab_floor(void) { return __atomic_load_n(&slab_hi_floor, __ATOMIC_RELAXED); }
 
 void ps5_mem_guest_slab_stats(uint64_t out[5]) {
     slab_lock();

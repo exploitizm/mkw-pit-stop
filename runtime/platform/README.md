@@ -14,7 +14,7 @@
 | `win32_mem.c` | Windows: virtual memory and write watching (`MEM_WRITE_WATCH`) |
 | `win32_sys.c` | Windows: process, local IPC (named pipes), desktop and libraries |
 | `win32_load.c` | Windows: machine load (CPU, PDH for temperature and GPU) and desktop shortcut |
-| `ps5_memory.c`, `ps5_memory.h` | PS5: CPU-only direct backing for one owned 64 KiB block, used by the native smoke probe |
+| `ps5_memory.c`, `ps5_memory.h` | PS5: CPU-only direct backing for one owned 64 KiB block, used by the native smoke probe; the guest's 2 MiB slabs and high-zone placement, and `MKW_DMEM_BESTFIT`'s table of free areas (smallest that fits first) |
 | `ps5_mixed.c`, `ps5_mixed.h` | PS5 prototype: 4 KiB guest permissions within one owned backing block, exercised by the native smoke title and synthetic host test |
 | `ps5_guest_span.c`, `ps5_guest_span.h` | Game-free prototype for checked host access and mapping quiescence across two adjacent PS5 backing blocks |
 | `ps5_guest_memory.c`, `ps5_guest_memory.h` | PS5 loader platform memory: exact high144 reservations, sparse direct backing, checked reads and shutdown; `MKW_PACK`'s packing of cold frozen units (zstd, `plat_mem_pack`) and their unpacking when backed again |
@@ -22,7 +22,8 @@
 | `ps5_recv.c`, `ps5_recv.h` | PS5 placeholder TCP receiver (`PIT1` on port 19913), strict path validation under `/app0`, SHA-256 atomic file writes, large files the builder uploads by FTP checked and put in place (`PIT1A`), `.pitstop-manifest.tsv` delta checks, console IP query (`sceNetCtlGetInfo`), and after a clean ProsperoStore update the game files, saves and `mkw.ini` moved back from `prosperostore/previous/PPSA99193` (`ps5_store_restore`); where the game is (`ps5_game_dir`: the title folder, `pitstop-game-dirs.txt`'s folders) and its RomFS (`ps5_game_romfs`: the package `pitstop-romfs.txt` names, `romfs.nup`, `romfs/`) |
 | `ps5_mutex.c` | PS5 loader reader and writer locks over pthreads |
 | `ps5_threads.c`, `ps5_fiber.c`, `fiber_x86.h` | PS5 host threads, CPU timing, and System V fibers |
-| `ps5_sys.c` | PS5 POSIX file writes, system/load stubs, and zstd tracer no-ops |
+| `ps5_sys.c` | PS5 POSIX file writes, system/load stubs, zstd tracer no-ops, and the title heap's stats, trim and segment size (`plat_heap_guard`, `MKW_HEAP_GRAIN`) |
+| `heap_grain.h` | `MKW_HEAP_GRAIN`'s policy: the PS5 title heap's segment size from the largest free area of direct memory (pure, checked by `tests/ps5/test_ps5_heap_grain.py`) |
 | `ps5_audio.c`, `ps5_audio.h` | PS5 sound output for the mixer (`audio/audio_mixer.c`): one AudioOut port, stereo or 8 channels (5.1 with `MKW_AUDIO_CHANNELS=6`, falling back to stereo), fed by its own thread |
 | `ps5_haptics.c`, `ps5_haptics.h` | PS5 DualSense haptics from the game's HD rumble (`MKW_PS5_HAPTICS`): a vibration AudioOut port, both bands per side synthesised into the actuators, falling back to the two-motor rumble |
 | `fault_guard.c` | Linux and PS5: `plat_mem_copy_guarded`, a copy that returns 0 when it faults instead of running the fault hooks, for copies made with a platform lock held (the PS5's `plat_mem_read`, which hung run 25 against the early-read watch) It also emulates one faulting load or memory-operand `cmp` or `test` for the sibling-page read path (checked against the CPU by `tools/test/fault_emulate.c`) |

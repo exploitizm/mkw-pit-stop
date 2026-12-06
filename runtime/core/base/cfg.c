@@ -284,6 +284,7 @@ static const CfgRow rows[] = {
     K("DISCORD_APP"),
     K("DLSSG_DISABLE_BUF"),
     K("DLSSG_EXP"),
+    K("DMEM_BESTFIT"),
     K("DMEM_ZONE"),
     K("DUMP"),
     K("DUMP_BUF"),
@@ -336,6 +337,7 @@ static const CfgRow rows[] = {
     K("GOV_COMPACT"),
     K("GOV_ESCALATE"),
     K("GOV_EVICT_IDLE"),
+    K("GOV_FRAG"),
     K("GOV_RATE_LIMIT"),
     K("GOV_TOTAL"),
     K("GPL_DRAW_BUILD"),
@@ -350,6 +352,7 @@ static const CfgRow rows[] = {
     K("HDR_FAKE"),
     K("HEADLESS"),
     K("HEAP_CENSUS"),
+    K("HEAP_GRAIN"),
     K("HEAP_PROFILE"),
     K("HEAP_SHRINK_RELEASE"),
     K("HL_TRACE"),
@@ -903,6 +906,14 @@ static const struct { const char *key, *value; } PS5[] = {
     // glyphs.c): each redraw was a 42-52 ms slot check under the texture lock on the replay thread, 3 of the 12 frames
     // over 42 ms in the 2-rally Knockout baseline (m1pt0, T-006, 06/12/2026).
     {"GLYPH_CACHE", "1"},
+    // Direct memory placed so its largest free area survives a session: the guest's slabs and the high zone's pieces
+    // into the smallest free area that fits (ps5_memory.c, MKW_DMEM_BESTFIT), and a governor pass that is hard only
+    // because that area is small empties whole texture blocks instead of trimming textures (vk_mem_upload.c,
+    // MKW_GOV_FRAG). Two Knockout rallies each with MKW_FIXED_RES=1 (T-010, 07/12/2026), against HEAP_GRAIN alone:
+    // largest free area at its lowest 4 -> 261 MiB, hard governor passes 4,317 -> 888, OOM reliefs 3 -> 0; fps, 1 %
+    // and 0.1 % low 59.5 / 39.3 / 25.8 against 59.4 / 38.9 / 24.9.
+    {"DMEM_BESTFIT", "1"},
+    {"GOV_FRAG", "1"},
     // The console's own controller: PlayStation icons rather than auto, which guesses from the pad's labels (Xbox when
     // it reports none), and the DualSense's vibration at 100 % (the table's 130 % suits PC pads; asked for by the user,
     // 24/11/2026). Both stay in Pit Stop > Controls.
