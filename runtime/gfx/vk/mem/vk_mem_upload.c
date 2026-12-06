@@ -686,7 +686,7 @@ void vk_mem_governor(int force) {
         if (t != UINT64_MAX && t > avail) total = t;
     }
     int hard = oom || (by_total ? total < DMEM_HARD_BYTES || avail < DMEM_FLOOR_BYTES : avail < DMEM_HARD_BYTES);
-    // MKW_GOV_FRAG (default 0, a test until a console A/B; "ab" to compare): a pass that is hard only because the
+    // MKW_GOV_FRAG (default 0, on in the PS5 profile, cfg.c; "ab" to compare): a pass that is hard only because the
     // largest free area is under DMEM_FLOOR_BYTES, with DMEM_HARD_BYTES or more free in all, is a "frag" pass: the
     // soft level's steps, the guest slabs' empty cache given back and, every FRAG_COMPACT_MS, mir_pool's coldest
     // least-filled blocks emptied (vk_texture_compact_mir), which is what returns whole blocks to direct memory. Not

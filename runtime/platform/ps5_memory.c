@@ -69,7 +69,7 @@ static void dmem_high_note_free(int64_t phys) {
     if (target > cur) __atomic_compare_exchange_n(&dmem_hi_hint, &cur, target, 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED);
 }
 
-// ---- MKW_DMEM_BESTFIT (default 0, a test until a console A/B; ps5_mem_dmem_bestfit): the guest's slabs and the high
+// ---- MKW_DMEM_BESTFIT (default 0, on in the PS5 profile, cfg.c; ps5_mem_dmem_bestfit): the guest's slabs and the high
 // zone's allocations go first into the smallest free area of direct memory they fit in, from the free areas the
 // governor's scan last found (ps5_guest_memory.c dmem_free_scan, every governor tick while under 1.5 GiB is free).
 // Why: once the top of direct memory is full, both of them placed each new piece "flush against the top of the largest
