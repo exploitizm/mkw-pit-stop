@@ -15,6 +15,7 @@ block if it still names the slot) and checks:
 Run: uv run pytest tests/runtime/test_sparse_stale.py
 """
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -160,8 +161,9 @@ def test_sparse_stale(tmp_path: Path) -> None:
     executable = tmp_path / "sparse_stale.exe"
     sanitize = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-fno-omit-frame-pointer"]
     flags = ["-std=gnu11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", f"-I{TEX}", str(harness), "-o", str(executable)]
-    if subprocess.run([cc, *sanitize, *flags], capture_output=True, timeout=120).returncode:
-        subprocess.run([cc, *flags], check=True, timeout=120)  # no sanitizer runtime (Windows CI): checks still run
+    # Windows CI's clang links ASan but its runtime DLL is not on PATH, so the program cannot start (0xC0000135)
+    if os.name == "nt" or subprocess.run([cc, *sanitize, *flags], capture_output=True, timeout=120).returncode:
+        subprocess.run([cc, *flags], check=True, timeout=120)  # no sanitizer runtime: checks still run
     result = subprocess.run([str(executable)], capture_output=True, text=True, timeout=120)
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout.rstrip().endswith("ok"), result.stdout
