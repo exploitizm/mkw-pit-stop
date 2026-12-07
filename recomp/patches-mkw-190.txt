@@ -6,7 +6,13 @@
 # 1.8.0 site. What differs in 1.9.0:
 # - zstd: the one-shot wrapper (main+0xe750, 1.8.0's e1c60) calls ZSTD_decompressMultiFrame (main+0xf340, both frame
 #   magics) only without a DDict (x5 = 0; x5, x6, x7 = 0 at the call, as host_multiframe reads them); with one it goes
-#   to main+0xd030, which stays the guest's.
+#   to main+0xd030, which stays the guest's. 1.8.0's main+0xf0a10 (its site f0c34) is split the same way: main+0x94df4
+#   is the twin, and main+0xd040 has its own bl MultiFrame without a DDict (d36c, x5, x6, x7 = 0) and a bl to the
+#   thunk (d5fc). The loads go through d36c: without that site a 1.9.0 run decoded 1 MultiFrame call on the host,
+#   the rest in the lifted decoder, and Classic VS never saw general_format's archive (#1113). With it, a check-mode
+#   run (MKW_ZSTD_CHECK=1) to the time trial menus: 7424 calls on the host, 0 mismatches, 1.8 s on the host against
+#   5.9 s in the guest decoder for the same 909 MiB (05/12/2026). No call reached the DDict thunk there (1.8.0 logs
+#   show no host dictionary either), so its two callers stay the guest's.
 # - seed: the GetSystemTick + 0x6c078965 rule gives 22 sites. The twin of 1.0.0's main+0x2cc030 (1.8.0's 1d6850, two
 #   calls) makes three calls again here, as in 1.0.0 (1e049c, 1e0534, 1e05b0); main+0x92d130 (1.8.0's 915cbc) is left
 #   alone as there. Two are new in 1.9.0, with no twin in 1.8.0: main+0x81ad40 seeds a sead::Random's four words
@@ -129,6 +135,7 @@ site lan main c66e6c 391e127f 391e1274   # strb wzr, [x19, #0x784] -> strb w20: 
 set zstd MKW_ZSTD_NATIVE 1
 site zstd main e7e4 940002d7 94e04a03   # bl ZSTD_decompressMultiFrame -> host_multiframe (patch page + 0xff0); 1.8.0's e1cf4
 site zstd main 94df4 97fde953 94de307f   # same; 1.8.0's f0c34
+site zstd main d36c 940007f5 94e04f21    # same, main+0xd040 without a DDict; 1.8.0's f0c34 too (split in 1.9.0)
 # The loads stream: main+0xdeca0 (stream, src, size, ddict), the same object layout as 1.0.0's main+0x6532b4 (state
 # byte, +0x10 room, +0x14 left, +0x20 staging, +0x28/+0x2c staging size and bytes, +0x30 DCtx), feeds chunks to
 # ZSTD_decompressContinue (main+0xdf000, reads the DCtx's +0x7068); its only call is from main+0xdec20.
