@@ -14,8 +14,16 @@
 #include "platform/platform.h"
 #include "mesh_compact_spv.h"
 
-#define MESH_CHUNK (64ull << 20)
-#define MESH_SPARE 4
+// 16 MiB chunks, up to 96 kept for reuse (1.5 GiB at most, held only once a load drops: in a race they are in use).
+// With 64 MiB and 4 kept, a four-player race made 65 536 chunks: each recording thread takes one per submission it
+// records a mesh draw in (~6 threads x 3 submissions x 2-3 frames in flight), and nearly every one was a new
+// vkAllocateMemory of 64 MiB that the kernel clears, ~10 a second on the chunk threads, some 7-29 ms (the chunks
+// behind the race's worst frames), and 2 832 of them landed in host memory once VRAM was full. The race asks ~75 MiB
+// a frame in all, so 16 MiB a thread is enough for most; a larger draw still gets a chunk of its own size. Steam
+// Machine (Zen 4, RX 7600-class, RADV), 4 players, fixed 30 fps, 300 s races: chunks made 65 536 -> 64, none in host
+// memory, 1 % low 21.6-24.0 -> 23.5-25.8 fps (s274, s277, 05/12/2026).
+#define MESH_CHUNK (16ull << 20)
+#define MESH_SPARE 96
 
 typedef struct {
     VkBuffer buf;
