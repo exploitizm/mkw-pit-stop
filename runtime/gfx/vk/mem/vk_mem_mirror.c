@@ -368,7 +368,13 @@ void nvn_pool_flushed(const pool_t *p, uint64_t off, uint64_t size) {
     if (!vk_mirror_on || !size || !p->mem) return;
     plat_inc64(&m_flush_calls);
     plat_add64(&m_flush_bytes, (int64_t)size);
-    plat_mutex_lock_shared(&pool_lock);
+    // Called inside nvnMemoryPoolFlushMappedRange on the game's gfx workers (agl::lyr's end of recording, decomp trial
+    // 10): a wait behind an exclusive holder (backing, shadow, mirror) is charged to nvn_poolw.
+    if (!plat_mutex_trylock_shared(&pool_lock)) {
+        uint64_t t0 = (rt_trace & RT_TRACE_PERF) ? plat_now_ns() : 0;
+        plat_mutex_lock_shared(&pool_lock);
+        if (t0) perf_ledger(PERF_LG_NVN_POOLW, plat_now_ns() - t0);
+    }
     const pidx_ent *e = pidx_find(&pool_index, (uintptr_t)p->mem, 0);
     PoolRec *r = e && e->key == p ? e->buf : NULL;
     if (r && r->mstate == MS_ON) {

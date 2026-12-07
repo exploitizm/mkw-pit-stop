@@ -45,6 +45,11 @@ CHILDREN = {
     # a unit's commit by step (ps5_memory.c): fresh units and unpacks share the steps
     "unpack": ["back_total", "back_fill", "back_map", "back_alloc", "back_fixed"],
     "back_fresh": ["back_alloc", "back_map", "back_fill", "back_fixed"],
+    # the NVN recording path (nvn_api_cmd.c, MKW_TRACE=perf): its waits for copy_lock and pool_lock and its heap calls
+    "nvn_end": ["nvn_lockw", "nvn_alloc"],
+    "nvn_mem": ["nvn_lockw"],
+    "nvn_fin": ["nvn_alloc"],
+    "nvn_flush": ["nvn_poolw"],
 }
 BLOCKED = ("pipeline", "texture", "astc", "fence")  # render thread's own waits on the slow-frame line (pacing is idle)
 GPU_TAIL_MS = -2.0  # FRAME_TRACE ts above this: the frame ended within 2 ms of the GPU finishing its last work

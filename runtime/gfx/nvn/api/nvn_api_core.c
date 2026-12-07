@@ -494,8 +494,10 @@ NVN_API(nvnMemoryPoolFlushMappedRange) {
     const pool_t *p = arg_p(c, 0);
     int64_t off = (int64_t)arg_x(c, 1);
     uint64_t size = arg_x(c, 2);
-    if (rt_trace & RT_TRACE_PERF) flush_note(0, p, size);
+    uint64_t t0 = 0;
+    if (rt_trace & RT_TRACE_PERF) flush_note(0, p, size), t0 = plat_now_ns();
     if (p && off >= 0 && (uint64_t)off < p->size) nvn_pool_flushed(p, (uint64_t)off, size < p->size - (uint64_t)off ? size : p->size - (uint64_t)off);
+    if (t0) perf_ledger(PERF_LG_NVN_FLUSH, plat_now_ns() - t0);
 }
 // NVNmemoryPoolFlags nvnMemoryPoolGetFlags(const NVNmemoryPool *p)
 NVN_API(nvnMemoryPoolGetFlags) { ret_x(c, ((const pool_t *)arg_p(c, 0))->flags); }

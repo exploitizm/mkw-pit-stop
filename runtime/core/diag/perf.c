@@ -118,7 +118,10 @@ static volatile int64_t ledger[PERF_LG_N];
 static const char *const ledger_name[PERF_LG_N] = {"sync_replay", "sync_gpu",   "texlock",       "upload",
                                                    "astc",        "precheck",   "early",         "gov",
                                                    "capture",     "sparse",     "replay_walk",   "replay_chunks",
-                                                   "draws_n"};
+                                                   "draws_n",     "nvn_end",    "nvn_mem",       "nvn_fin",
+                                                   "nvn_flush",   "nvn_lockw",  "nvn_poolw",     "nvn_msweep",
+                                                   "nvn_pinhold", "nvn_alloc",  "nvn_recs_n",    "nvn_kib_n"};
+_Static_assert(sizeof ledger_name / sizeof *ledger_name == PERF_LG_N, "a name for each ledger kind");
 
 __attribute__((weak)) int vk_mem_ww_sites_take(char *out, size_t cap, uint64_t min_ns);   // vk_mem_gen.c
 __attribute__((weak)) size_t nvn_cmd_census(char *out, size_t cap);   // nvn_api_cmd.c, absent in the tools
@@ -143,8 +146,9 @@ static void ledger_fmt(char *out, size_t cap, const uint64_t *ns, double div) {
     out[0] = 0;
     for (int i = 0; i < LG_ALL && o < cap; i++) {
         int count = i == LG_PLAT + PLAT_MEM_COST_PROT_CALLS || i == LG_PLAT + PLAT_MEM_COST_BACK_FRESH_N ||
-                    i == LG_PLAT + PLAT_MEM_COST_SPIN_SLEEPS || i == PERF_LG_DRAWS;   // a count, not ns
-        double ms = (double)ns[i] / (count ? 1.0 : 1e6) / div;
+                    i == LG_PLAT + PLAT_MEM_COST_SPIN_SLEEPS || i == PERF_LG_DRAWS ||
+                    i == PERF_LG_NVN_RECS || i == PERF_LG_NVN_KIB;   // a count, not ns
+        double ms = (double)ns[i] / (i == PERF_LG_NVN_KIB ? 1024.0 : count ? 1.0 : 1e6) / div;   // nvn_kib_n: bytes in KiB
         if (ms >= 0.05) o += (size_t)snprintf(out + o, cap - o, " %s %.2f", i < PERF_LG_N ? ledger_name[i] : extra[i - PERF_LG_N], ms);
     }
 }
@@ -162,7 +166,7 @@ static void ledger_take(char *out, size_t cap, uint64_t rep_ns) {
 }
 
 static void ledger_window(uint64_t frame, uint64_t n) {
-    char b[768];
+    char b[1024];
     ledger_fmt(b, sizeof b, lg_win, (double)n);
     uint64_t tf_s = 0, tf_l = 0, ud = 0, ur = 0, zp[7];
     mem_thaw_wb_stats(&tf_s, &tf_l);
@@ -778,7 +782,7 @@ void perf_present(uint64_t frame) {
         const char *e = cfg_get("MKW_PERF_SLOW_MS");
         slow_ns = (uint64_t)(e && atoi(e) > 0 ? atoi(e) : 50) * 1000000ull;
     }
-    char costs[768], storm[512], vmslow[256];
+    char costs[1024], storm[512], vmslow[256];
     ledger_take(costs, sizeof costs, rep);   // every present, so a slow frame's ledger is its own period's
     // the period's slowest memory change, when 2 ms or more (ps5_guest_memory.c vm_slow); shown on a slow frame's line
     int has_vm = plat_mem_slow_vm_take(vmslow, sizeof vmslow, 2000000ull);
@@ -806,7 +810,7 @@ void perf_present(uint64_t frame) {
     if (!win_start) win_start = now;
     if (frame % 60) return;
     if (frame % 1800 == 0 && (rt_trace & RT_TRACE_PERF) && nvn_cmd_census) {   // (upstream 57151073's leak, #961)
-        char cb[320];
+        char cb[768];
         if (nvn_cmd_census(cb, sizeof cb)) rt_log("mem: frame %llu: %s", (unsigned long long)frame, cb);
     }
     uint64_t span = now - win_start;
