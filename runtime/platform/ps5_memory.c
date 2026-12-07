@@ -243,7 +243,7 @@ static char slab_spin;
 static int64_t slab_hi_floor = -1, slab_hi_hint = -1;
 static uint64_t slab_st_active, slab_st_free_units, slab_st_os_allocs, slab_st_os_frees, slab_st_fallbacks;
 
-static void slab_lock(void) { ps5_spin_lock(&slab_spin); }
+static void slab_lock(void) { ps5_spin_lock_id(&slab_spin, PS5_SPIN_SLAB); }
 static void slab_unlock(void) { ps5_spin_unlock(&slab_spin); }
 
 static void slab_init_lists_locked(void) {
@@ -379,9 +379,10 @@ static int slab_alloc_from_os(int64_t *base) {
     return rc;
 }
 
-static int slab_alloc_run(int n, int64_t *phys) {
+// partial_only (MKW_FAULT_RUN): from a slab already held, or PS5_MEM_BAD_REQUEST (nothing allocated)
+static int slab_alloc_run(int n, int64_t *phys, int partial_only) {
     if (!__atomic_load_n(&slab_on, __ATOMIC_ACQUIRE) || n <= 0 || n > (int)PS5_SLAB_UNITS)
-        return alloc_dmem_high((size_t)n * PS5_MEM_UNIT, PS5_MEM_UNIT, phys);
+        return partial_only ? PS5_MEM_BAD_REQUEST : alloc_dmem_high((size_t)n * PS5_MEM_UNIT, PS5_MEM_UNIT, phys);
     slab_lock();
     slab_init_lists_locked();
     uint64_t buckets = slab_nonempty & (~0ull << (unsigned)n);
@@ -406,6 +407,7 @@ static int slab_alloc_run(int n, int64_t *phys) {
         }
     }
     slab_unlock();
+    if (partial_only) return PS5_MEM_BAD_REQUEST;
 
     int64_t base = 0;
     if (!slab_alloc_from_os(&base)) {
@@ -570,7 +572,7 @@ static int64_t fw_phys[FW_UNITS];   // fw_spin: the units in its slots (-1 if ma
 static int fw_n;                    // fw_spin
 static uint32_t fw_active;          // fw_spin: threads currently mapping/filling a claimed slot outside fw_spin
 static uint64_t fw_flushes;
-static void fw_lock(void) { ps5_spin_lock(&fw_spin); }
+static void fw_lock(void) { ps5_spin_lock_id(&fw_spin, PS5_SPIN_FW); }
 static void fw_unlock(void) { ps5_spin_unlock(&fw_spin); }
 static void fw_flush_locked(void) {
     if (!fw_n) return;
@@ -591,7 +593,7 @@ static void fw_flush_locked(void) {
 }
 // Wait until no in-flight fill holds a slot before unmapping the window (only called on release_physical / disable).
 static void fw_wait_idle_locked(void) {
-    Ps5SpinWait w = {0};
+    Ps5SpinWait w = {.id = PS5_SPIN_FW};
     while (fw_active) {
         fw_unlock();
         ps5_spin_wait(&w);
@@ -693,19 +695,30 @@ void ps5_spin_wait(Ps5SpinWait *w) {
     errno = saved;
     w->sleeps++;
 }
+static uint64_t spin_by_id[2 * PS5_SPIN_N];   // ns, then sleeps, by PS5_SPIN_* (ps5_spin_times)
 void ps5_spin_done(const Ps5SpinWait *w) {
     if (!w->t0) return;
-    COMMIT_ADD(PS5_COMMIT_SPIN_NS, plat_now_ns() - w->t0);
-    if (w->sleeps) COMMIT_ADD(PS5_COMMIT_SPIN_SLEEPS, w->sleeps);
+    uint64_t ns = plat_now_ns() - w->t0;
+    unsigned id = w->id < PS5_SPIN_N ? w->id : PS5_SPIN_OTHER;
+    COMMIT_ADD(PS5_COMMIT_SPIN_NS, ns);
+    __atomic_add_fetch(&spin_by_id[id], ns, __ATOMIC_RELAXED);
+    if (w->sleeps) {
+        COMMIT_ADD(PS5_COMMIT_SPIN_SLEEPS, w->sleeps);
+        __atomic_add_fetch(&spin_by_id[PS5_SPIN_N + id], w->sleeps, __ATOMIC_RELAXED);
+    }
 }
-void ps5_spin_lock_slow(volatile void *lock) {
-    Ps5SpinWait w = {0};
+void ps5_spin_times(uint64_t out[2 * PS5_SPIN_N]) {
+    for (int i = 0; i < 2 * PS5_SPIN_N; i++) out[i] = __atomic_load_n(&spin_by_id[i], __ATOMIC_RELAXED);
+}
+void ps5_spin_lock_slow_id(volatile void *lock, int id) {
+    Ps5SpinWait w = {.id = (uint32_t)id};
     do {   // read until free, then try: the waiters do not keep pulling the holder's line away with their writes
         do ps5_spin_wait(&w);
         while (__atomic_load_n((volatile char *)lock, __ATOMIC_RELAXED));
     } while (__atomic_test_and_set(lock, __ATOMIC_ACQUIRE));
     ps5_spin_done(&w);
 }
+void ps5_spin_lock_slow(volatile void *lock) { ps5_spin_lock_slow_id(lock, PS5_SPIN_OTHER); }
 
 // MKW_FILL_WINDOW: the same through a slot of the shared window; 1 when the window could not take it (no change made).
 // Claim the slot and increment fw_active under fw_spin (~50 ns), then release fw_spin so concurrent unpacks (8 astc_mt
@@ -805,7 +818,7 @@ static int commit(Ps5MemBlock *block, Ps5MemCommitReport *report, bool probe_any
     // fill (an unpack) writes its own contents, so it takes a recycled unit not zeroed yet and skips the allocation only.
     int pooled = probe_any ? 0 : zp_take(&block->physical, fill != NULL);
     int result = pooled ? 0 : probe_any ? alloc_dmem_high(PS5_MEM_UNIT, PS5_MEM_UNIT, &block->physical)
-                                        : slab_alloc_run(1, &block->physical);
+                                        : slab_alloc_run(1, &block->physical, 0);
     COMMIT_ADD(PS5_COMMIT_ALLOC, plat_now_ns() - c0);
     if (report) *report = (Ps5MemCommitReport){.attempted = true, .allocation_status = result};
     if (result) return result;
@@ -854,6 +867,25 @@ int ps5_mem_commit_run_mode(int on) {
 }
 bool ps5_mem_commit_run_on(void) { return __atomic_load_n(&cr_on, __ATOMIC_ACQUIRE) != 0; }
 
+// MKW_FAULT_RUN (ps5_guest_memory.c plat_mem_fault_run_mode): the free-units rule below no longer declines a run
+// outright; it takes the run from a partial slab with that many units free in a row (refilling partial slabs, as the
+// rule wants) and declines only when none has them. T-006 (06/12/2026): the fresh-commit storms cost ~121 us a unit,
+// the cost of single-unit commits, though a sequential walk would have been committed in runs: with 168,223 units
+// released as zero and 61,356 unpacked again over the tour, partial slabs held 16 MiB free most of the time, and the
+// rule sent every run to single commits.
+#ifndef PS5_SLAB_RUN_FREE
+#define PS5_SLAB_RUN_FREE 256   // units free in partial slabs (16 MiB) from which runs are declined (host tests: fewer)
+#endif
+static volatile int cr_partial;
+static uint64_t cr_st[5];   // since ps5_mem_commit_run_stats: runs, units, declined, from a partial slab, failed
+int ps5_mem_commit_run_partial(int on) {
+    __atomic_store_n(&cr_partial, on ? 1 : 0, __ATOMIC_RELEASE);
+    return 0;
+}
+void ps5_mem_commit_run_stats(uint64_t out[5]) {
+    for (int i = 0; i < 5; i++) out[i] = __atomic_exchange_n(&cr_st[i], 0, __ATOMIC_RELAXED);
+}
+
 int ps5_mem_commit_run(Ps5MemBlock *const *blocks, int n) {
     // When MKW_ZERO_POOL is on, let single-unit commits consume pre-zeroed pooled units instead of bypassing them.
     // When MKW_GUEST_SLAB is on, cap runs to a single slab and decline multi-unit runs once >=16 MiB (256 units) sits free inside
@@ -861,8 +893,14 @@ int ps5_mem_commit_run(Ps5MemBlock *const *blocks, int n) {
     int son = __atomic_load_n(&slab_on, __ATOMIC_ACQUIRE);
     if (n <= 0 || n > 32 || !ps5_mem_commit_run_on() || __atomic_load_n(&zp_on, __ATOMIC_ACQUIRE))
         return PS5_MEM_BAD_REQUEST;
-    if (son && n > 1 && (n > (int)PS5_SLAB_UNITS || __atomic_load_n(&slab_st_free_units, __ATOMIC_RELAXED) >= 256))
-        return PS5_MEM_BAD_REQUEST;
+    int partial_only = 0;
+    if (son && n > 1 && (n > (int)PS5_SLAB_UNITS || __atomic_load_n(&slab_st_free_units, __ATOMIC_RELAXED) >= PS5_SLAB_RUN_FREE)) {
+        if (n > (int)PS5_SLAB_UNITS || !__atomic_load_n(&cr_partial, __ATOMIC_ACQUIRE)) {
+            __atomic_add_fetch(&cr_st[2], 1, __ATOMIC_RELAXED);
+            return PS5_MEM_BAD_REQUEST;
+        }
+        partial_only = 1;
+    }
     uintptr_t base = blocks[0]->address;
     for (int i = 0; i < n; i++)
         if (!blocks[i]->reserved || blocks[i]->committed || blocks[i]->allocated || blocks[i]->relocated ||
@@ -871,10 +909,14 @@ int ps5_mem_commit_run(Ps5MemBlock *const *blocks, int n) {
     size_t bytes = (size_t)n * PS5_MEM_UNIT;
     int64_t phys = 0;
     uint64_t c0 = plat_now_ns();
-    int rc = slab_alloc_run(n, &phys);
+    int rc = slab_alloc_run(n, &phys, partial_only);
     uint64_t a1 = plat_now_ns();
     COMMIT_ADD(PS5_COMMIT_ALLOC, a1 - c0);
-    if (rc) return rc;
+    if (rc) {
+        __atomic_add_fetch(&cr_st[rc == PS5_MEM_BAD_REQUEST ? 2 : 4], 1, __ATOMIC_RELAXED);
+        return rc;
+    }
+    if (partial_only) __atomic_add_fetch(&cr_st[3], 1, __ATOMIC_RELAXED);
     // Zero through one temporary map outside fw_spin so concurrent faults do not serialize behind the fill window.
     void *priv = NULL;
     rc = sceKernelMapDirectMemory(&priv, bytes, cpu_rw, 0, phys, PS5_MEM_UNIT);
@@ -882,6 +924,7 @@ int ps5_mem_commit_run(Ps5MemBlock *const *blocks, int n) {
     if (rc || !priv) {
         if (!rc && priv) sceKernelMunmap(priv, bytes);
         slab_free_run(phys, n);
+        __atomic_add_fetch(&cr_st[4], 1, __ATOMIC_RELAXED);
         return rc ? rc : PS5_MEM_RELOCATED;
     }
     memset(priv, 0, bytes);
@@ -892,6 +935,7 @@ int ps5_mem_commit_run(Ps5MemBlock *const *blocks, int n) {
     COMMIT_ADD(PS5_COMMIT_FILL, z1 - m1);
     if (unmap_rc) {
         // Keep physical memory owned while still privately mapped (cannot safely reuse).
+        __atomic_add_fetch(&cr_st[4], 1, __ATOMIC_RELAXED);
         return unmap_rc;
     }
     void *mapped = (void *)base;
@@ -900,10 +944,12 @@ int ps5_mem_commit_run(Ps5MemBlock *const *blocks, int n) {
     COMMIT_ADD(PS5_COMMIT_FIXED, f1 - u1);
     if (!rc && mapped != (void *)base) {
         if (!sceKernelMunmap(mapped, bytes)) slab_free_run(phys, n);
+        __atomic_add_fetch(&cr_st[4], 1, __ATOMIC_RELAXED);
         return PS5_MEM_RELOCATED;
     }
     if (rc) {
         slab_free_run(phys, n);
+        __atomic_add_fetch(&cr_st[4], 1, __ATOMIC_RELAXED);
         return rc;
     }
     for (int i = 0; i < n; i++) {
@@ -913,6 +959,8 @@ int ps5_mem_commit_run(Ps5MemBlock *const *blocks, int n) {
     }
     COMMIT_ADD(PS5_COMMIT_FRESH_NS, f1 - c0);
     COMMIT_ADD(PS5_COMMIT_FRESH_N, (uint64_t)n);
+    __atomic_add_fetch(&cr_st[0], 1, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&cr_st[1], (uint64_t)n, __ATOMIC_RELAXED);
     return 0;
 }
 
@@ -948,7 +996,7 @@ static char zp_spin;
 static int64_t zp_ready[ZP_CAP], zp_dirty[ZP_CAP];   // zp_spin
 static int zp_nready, zp_ndirty;                     // zp_spin
 static uint64_t zp_st[5];   // taken zeroed, taken dirty, missed, recycled, zeroed by the thread
-static void zp_lock(void) { ps5_spin_lock(&zp_spin); }
+static void zp_lock(void) { ps5_spin_lock_id(&zp_spin, PS5_SPIN_ZP); }
 static void zp_unlock(void) { ps5_spin_unlock(&zp_spin); }
 
 // 1 a zeroed unit, 2 a recycled one not zeroed yet (its first contents still to write), 0 none. A fill takes a zeroed
@@ -1076,7 +1124,7 @@ static void *zp_main(void *arg) {
         }
         if (what == 3) {
             int got = 0;
-            while (got < n && !slab_alloc_run(1, &batch[got])) got++;
+            while (got < n && !slab_alloc_run(1, &batch[got], 0)) got++;
             if (got < n) avail = 0, avail_t = plat_now_ns();   // out of memory: no more ahead until the next look
             else avail = avail > (uint64_t)got * PS5_MEM_UNIT ? avail - (uint64_t)got * PS5_MEM_UNIT : 0;
             n = got;

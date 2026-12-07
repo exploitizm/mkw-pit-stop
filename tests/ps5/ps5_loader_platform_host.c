@@ -473,8 +473,9 @@ static void test_unpack_par(uint64_t addr) {
     plat_mem_frozen_hook(pack_frozen);
     plat_mem_frozen_ms_hook(pack_frozen_ms);
     PlatPackParams pp = {.target_bytes = 64 * UNIT, .store_cap = 64ull << 20, .cold_ms = 5000};
-    plat_mem_pack(&pp);
     char line[1024];
+    plat_mem_pack_summary(line, sizeof line);   // (the counts since the last summary: earlier tests' cleared)
+    plat_mem_pack(&pp);
     plat_mem_pack_summary(line, sizeof line);
     assert(strstr(line, "12 packed"));
     assert(!plat_mem_unpack_par_mode(2));
@@ -1033,6 +1034,79 @@ static void test_dmem_bestfit(uint64_t base) {
     puts("dmem best fit: a new slab fills the small free area and leaves the large one whole; a stale listing falls back");
 }
 
+// MKW_FAULT_RUN: the run cap ramps with the walk behind it; a write walk commits runs that stop at a unit that is not
+// fresh (a read-only page) and at the end of what the guest committed, every byte reads zero before the game writes it;
+// with MKW_GUEST_SLAB, a run the free-units rule would decline comes from a partial slab (no new slab) instead.
+static void test_fault_run(uint64_t base) {
+    assert(ps5_fault_run_cap(2) == 8 && ps5_fault_run_cap(7) == 8 && ps5_fault_run_cap(8) == 16);
+    assert(ps5_fault_run_cap(15) == 16 && ps5_fault_run_cap(16) == 32 && ps5_fault_run_cap(1000) == 32);
+    assert(allocations == 0);
+    assert(!plat_mem_commit_run_mode(1) && !plat_mem_fault_run_mode(1));
+    uint64_t st[10];
+    plat_mem_fault_run_stats(st);   // (cleared)
+    assert(plat_mem_commit(base, 12 * UNIT));
+    assert(plat_mem_protect(base + 9 * UNIT, PAGE, PLAT_PROT_READ));   // unit 9: not all read-write, never in a run
+    unsigned before = __atomic_load_n(&alloc_calls, __ATOMIC_RELAXED);
+    for (int u = 0; u < 12; u++) {
+        volatile uint8_t *q = (volatile uint8_t *)(uintptr_t)(base + (uint64_t)u * UNIT + PAGE);
+        q[0] = (uint8_t)(0x30 + u);   // a write first: the walk's faults are write faults
+        assert(q[1] == 0 && q[UNIT - PAGE - 1] == 0);
+    }
+    // u0, u1 alone; u2 starts a run, cut at u9 (2..8); u9 alone; u10 a run to the end of the commit (10..11)
+    assert(__atomic_load_n(&alloc_calls, __ATOMIC_RELAXED) == before + 5);
+    plat_mem_fault_run_stats(st);
+    assert(st[0] == 2 && st[1] == 2 && st[2] == 9 && st[3] == 0 && st[4] == 0);
+    for (int u = 0; u < 12; u++) {
+        volatile uint8_t *q = (volatile uint8_t *)(uintptr_t)(base + (uint64_t)u * UNIT + PAGE);
+        assert(q[0] == (uint8_t)(0x30 + u) && q[1] == 0);
+    }
+    assert(*(volatile uint8_t *)(uintptr_t)(base + 9 * UNIT) == 0);
+    assert(plat_mem_decommit(base, 12 * UNIT));
+    assert(allocations == 0);
+
+    // Partial slab: one 4-unit slab half free (2 units in a row) meets the free-units rule (2 in this model).
+    assert(!plat_mem_guest_slab_mode(1));
+    assert(plat_mem_commit(base, 6 * UNIT));
+    assert(plat_mem_back_hold(base, 4 * UNIT));   // one run: one new slab, full
+    assert(plat_mem_decommit(base + 2 * UNIT, 2 * UNIT) && plat_mem_commit(base + 2 * UNIT, 2 * UNIT));
+    uint64_t sl[5];
+    ps5_mem_guest_slab_stats(sl);
+    assert(sl[0] == 1 && sl[1] == 2);
+    plat_mem_fault_run_stats(st);
+    assert(!plat_mem_fault_run_mode(0));   // as before: the run is declined, two single commits
+    assert(plat_mem_back_hold(base + 2 * UNIT, 2 * UNIT));
+    plat_mem_fault_run_stats(st);
+    assert(st[5] == 0 && st[7] == 1 && st[8] == 0);
+    assert(plat_mem_decommit(base + 2 * UNIT, 2 * UNIT) && plat_mem_commit(base + 2 * UNIT, 2 * UNIT));
+    assert(!plat_mem_fault_run_mode(1));   // now one run out of the partial slab, no new slab
+    assert(plat_mem_back_hold(base + 2 * UNIT, 2 * UNIT));
+    plat_mem_fault_run_stats(st);
+    assert(st[5] == 1 && st[6] == 2 && st[7] == 0 && st[8] == 1);
+    ps5_mem_guest_slab_stats(sl);
+    assert(sl[0] == 1 && sl[1] == 0);
+    for (int u = 0; u < 4; u++) {
+        volatile uint8_t *q = (volatile uint8_t *)(uintptr_t)(base + (uint64_t)u * UNIT);
+        if (u >= 2) assert(q[0] == 0 && q[UNIT - 1] == 0);
+        q[0] = (uint8_t)(0x60 + u);
+    }
+    for (int u = 0; u < 4; u++) assert(*(volatile uint8_t *)(uintptr_t)(base + (uint64_t)u * UNIT) == (uint8_t)(0x60 + u));
+    // A run the partial slabs cannot hold (3 in a row: none has them) is still declined, nothing allocated for it.
+    assert(plat_mem_decommit(base + 1 * UNIT, UNIT) && plat_mem_decommit(base + 3 * UNIT, UNIT));
+    assert(plat_mem_commit(base + 1 * UNIT, UNIT) && plat_mem_commit(base + 3 * UNIT, UNIT));
+    ps5_mem_guest_slab_stats(sl);
+    assert(sl[0] == 1 && sl[1] == 2);   // free units 1 and 3: two, not in a row
+    // (then unit 3 alone into the partial slab's free unit, and 4..5 a run of their own: the rule no longer holds)
+    assert(plat_mem_back_hold(base + 3 * UNIT, 3 * UNIT));
+    plat_mem_fault_run_stats(st);
+    assert(st[5] == 1 && st[6] == 2 && st[7] == 1 && st[8] == 0);
+    for (int u = 3; u < 6; u++) assert(*(volatile uint8_t *)(uintptr_t)(base + (uint64_t)u * UNIT + 7) == 0);
+    assert(plat_mem_decommit(base, 6 * UNIT));
+    plat_mem_guest_slab_trim();
+    assert(!plat_mem_fault_run_mode(0) && !plat_mem_commit_run_mode(0) && !plat_mem_guest_slab_mode(0));
+    assert(allocations == 0);
+    puts("fault run: caps 8/16/32, runs stop at a unit not fresh and at the commit's end, partial-slab runs, all zeros");
+}
+
 static void test_memory(void) {
     uint64_t boundary = sample + UNIT, tail = boundary - PAGE;
     uint64_t alias_end = RT_ALIAS_BASE + RT_ALIAS_SIZE;
@@ -1205,6 +1279,17 @@ static void test_memory(void) {
     test_commit_run_concurrent(RT_ALIAS_BASE + 136 * UNIT);
     test_guest_slab(RT_ALIAS_BASE + 144 * UNIT);
     test_dmem_bestfit(RT_ALIAS_BASE + 144 * UNIT);
+    test_fault_run(RT_ALIAS_BASE + 160 * UNIT);
+    // MKW_UNPACK_YIELD: the same walk through packed units with the helpers yielding to faults: every byte as written
+    assert(!plat_mem_unpack_yield_mode(1));
+    test_unpack_par(RT_ALIAS_BASE + 64 * UNIT);
+    assert(!plat_mem_unpack_yield_mode(0));
+    {
+        uint64_t y[2];
+        plat_mem_unpack_yield_stats(y);
+        printf("unpack yield: helpers unpacked ahead, every byte as written; put back %llu, left to a fault %llu\n",
+               (unsigned long long)y[0], (unsigned long long)y[1]);
+    }
     test_pack_watch(RT_ALIAS_BASE + 24 * UNIT);
     test_cold_census(RT_ALIAS_BASE + 32 * UNIT);
     test_prot_watch_subpage(RT_ALIAS_BASE + 48 * UNIT);
@@ -1433,6 +1518,32 @@ static void test_spin_lock(void) {
            worst / 1e6);
 }
 
+// ps5_spin_times: a wait is counted under the lock it was for, and only there.
+static void *spin_id_waiter(void *arg) {
+    (void)arg;
+    ps5_spin_lock_id(&sl_byte, PS5_SPIN_DCTX);
+    ps5_spin_unlock(&sl_byte);
+    return NULL;
+}
+static void test_spin_ids(void) {
+    uint64_t b[2 * PS5_SPIN_N], a[2 * PS5_SPIN_N], c[PLAT_MEM_COST_N];
+    ps5_spin_times(b);
+    ps5_spin_lock_id(&sl_byte, PS5_SPIN_FW);   // taken at once: no wait to count
+    pthread_t t;
+    assert(!pthread_create(&t, NULL, spin_id_waiter, NULL));
+    struct timespec hold = {0, 5000000l};
+    while (nanosleep(&hold, &hold)) {}
+    ps5_spin_unlock(&sl_byte);
+    assert(!pthread_join(t, NULL));
+    ps5_spin_times(a);
+    assert(a[PS5_SPIN_DCTX] - b[PS5_SPIN_DCTX] >= 2500000ull && a[PS5_SPIN_N + PS5_SPIN_DCTX] > b[PS5_SPIN_N + PS5_SPIN_DCTX]);
+    for (int i = 0; i < PS5_SPIN_N; i++)
+        if (i != PS5_SPIN_DCTX) assert(a[i] == b[i]);
+    plat_mem_cost_ns(c);
+    assert(c[PLAT_MEM_COST_SPIN_DCTX] == a[PS5_SPIN_DCTX]);
+    puts("spin ids: a wait counted under its lock only");
+}
+
 // The log's total of free direct memory adds up every free area, not only the largest.
 static void test_dmem_scan(void) {
     bool saved[sizeof units];
@@ -1575,6 +1686,7 @@ int main(void) {
     test_io_and_mutex();
     test_fast_lock();
     test_spin_lock();
+    test_spin_ids();
     test_dmem_scan();
     test_fault_step();
     test_fault_emulate();

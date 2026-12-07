@@ -307,6 +307,7 @@ static const CfgRow rows[] = {
     K("EARLY_WAIT_AWAY"),
     K("EVENT_WAIT"),
     K("EXEFS"),
+    K("FAULT_RUN"),
     K("FEEDBACK"),
     K("FG_AB"),
     K("FG_BIAS"),
@@ -528,6 +529,7 @@ static const CfgRow rows[] = {
     K("UNMAP_SLICE"),
     K("UNPACK_BATCH"),
     K("UNPACK_PAR"),
+    K("UNPACK_YIELD"),
     K("UPDATE_AS"),
     K("UPDATE_REPO"),
     K("USNAP_ASYNC"),
@@ -914,6 +916,14 @@ static const struct { const char *key, *value; } PS5[] = {
     // and 0.1 % low 59.5 / 39.3 / 25.8 against 59.4 / 38.9 / 24.9.
     {"DMEM_BESTFIT", "1"},
     {"GOV_FRAG", "1"},
+    // Write-fault fresh runs ramped up to 32 units (2 MiB) and served from partial guest slabs instead of declined
+    // (ps5_guest_memory.c, ps5_memory.c, MKW_FAULT_RUN), and unpack-ahead helpers taking a decompression context with
+    // a try before the unit lock so faulting game threads never wait on them (ps5_guest_memory.c, MKW_UNPACK_YIELD).
+    // Console A/B (T-012, 07/12/2026, two Knockout rallies with MKW_FIXED_RES=1, MKW_AB=6): frames > 33.3 ms 230 ->
+    // 131 (-43 %), > 50 ms 40 -> 14 (-65 %), back_total in slow frames 3,264 -> 1,483 ms (-55 %), fresh-commit units
+    // 35,008 -> 10,687 (-69 %), busy time -0.64 ms/frame.
+    {"FAULT_RUN", "1"},
+    {"UNPACK_YIELD", "1"},
     // The console's own controller: PlayStation icons rather than auto, which guesses from the pad's labels (Xbox when
     // it reports none), and the DualSense's vibration at 100 % (the table's 130 % suits PC pads; asked for by the user,
     // 24/11/2026). Both stay in Pit Stop > Controls.

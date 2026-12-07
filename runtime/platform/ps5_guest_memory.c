@@ -84,7 +84,7 @@ static pthread_once_t fault_once = PTHREAD_ONCE_INIT;
 
 // Held across the unit's backing (direct-memory calls, an unpack): a waiter sleeps once a wait runs long, so a holder
 // off its CPU gets one back (ps5_spin_lock, ps5_memory.h).
-static inline void unit_lock(Ps5MixedBlock *u) { ps5_spin_lock(&u->lock); }
+static inline void unit_lock(Ps5MixedBlock *u) { ps5_spin_lock_id(&u->lock, PS5_SPIN_UNIT); }
 
 static inline bool unit_trylock(Ps5MixedBlock *u) { return !__atomic_test_and_set(&u->lock, __ATOMIC_ACQUIRE); }
 
@@ -419,7 +419,7 @@ static uint32_t (*g_frozen_ms_hook)(uint64_t addr);
 // the context's spin flag.
 typedef struct { const uint8_t *buf; int bad; } UnpackCopy;
 static int pk_dctx_take(void) {
-    Ps5SpinWait w = {0};
+    Ps5SpinWait w = {.id = PS5_SPIN_DCTX};
     for (;;) {
         for (int i = 0; i < PK_DCTX; i++)
             if (!__atomic_test_and_set(&pk_dctx[i].lock, __ATOMIC_ACQUIRE)) {
@@ -430,6 +430,12 @@ static int pk_dctx_take(void) {
     }
 }
 static void pk_dctx_give(int i) { __atomic_clear(&pk_dctx[i].lock, __ATOMIC_RELEASE); }
+// One try over contexts from..PK_DCTX-1, no wait: the context taken, -1 none free (MKW_UNPACK_YIELD's helpers)
+static int pk_dctx_try(int from) {
+    for (int i = from; i < PK_DCTX; i++)
+        if (!__atomic_test_and_set(&pk_dctx[i].lock, __ATOMIC_ACQUIRE)) return i;
+    return -1;
+}
 // 0 good, PS5_MEM_BAD_REQUEST bytes that do not decompress
 static int pk_decompress(PackBlob *b, uint8_t *dst, ZSTD_DCtx *d, uint64_t addr) {
     size_t got = ZSTD_decompressDCtx(d, dst, PS5_MEM_UNIT, b->data, b->csize);
@@ -600,7 +606,8 @@ void plat_mem_oom_stats(uint64_t out[3]) {
     out[2] = __atomic_load_n(&oom_stops, __ATOMIC_RELAXED);
 }
 
-static bool back_unit_locked(Ps5MixedBlock *unit, RangeKind kind, int in_signal, int cause) {
+// dctx: a decompression context the caller already holds (and gives back itself), -1 to take one here
+static bool back_unit_locked_dc(Ps5MixedBlock *unit, RangeKind kind, int in_signal, int cause, int dctx) {
     if (unit->backing.committed) return true;
     PackBlob *pk = unit->pack;
     uint64_t bt0 = plat_now_ns();
@@ -611,10 +618,10 @@ static bool back_unit_locked(Ps5MixedBlock *unit, RangeKind kind, int in_signal,
     if (batched) outer = ps5_mem_batch_swap(NULL), ps5_mem_batch_begin(&ub);
     int rc;
     if (pk) {   // decompressed before the commit, outside its fill's lock (pk_decompress)
-        int di = pk_dctx_take();
+        int di = dctx >= 0 ? dctx : pk_dctx_take();
         UnpackCopy uc = {pk_dctx[di].buf, pk_decompress(pk, pk_dctx[di].buf, pk_dctx[di].d, unit->backing.address)};
         rc = ps5_mixed_back_fill(unit, &rep, unpack_copy, &uc);
-        pk_dctx_give(di);
+        if (dctx < 0) pk_dctx_give(di);
     } else {
         rc = ps5_mixed_back_report(unit, &rep);
     }
@@ -682,6 +689,9 @@ static bool back_unit_locked(Ps5MixedBlock *unit, RangeKind kind, int in_signal,
     }
     return true;
 }
+static bool back_unit_locked(Ps5MixedBlock *unit, RangeKind kind, int in_signal, int cause) {
+    return back_unit_locked_dc(unit, kind, in_signal, cause, -1);
+}
 
 // Fresh contiguous-run backing (ps5_mem_commit_run): a run of all-RW, unpacked, unarmed, non-early units is backed in
 // one direct-memory allocation, one zeroing map (outside fw_spin), and one fixed guest map. Cuts 350-unit fresh-pool
@@ -697,6 +707,28 @@ static bool unit_fresh_batchable(const Ps5MixedBlock *u) {
         if (prot_watch_is_early(p) || prot_watch_is_armed(p)) return false;
     }
     return true;
+}
+
+// MKW_FAULT_RUN (default 0; "ab"): a write fault's fresh run (above: the two units before it backed) is as long as
+// the walk behind it allows, 8, 16 or 32 units (512 KiB to 2 MiB, one slab), instead of always 8; and with
+// MKW_GUEST_SLAB a run is taken from a partial slab rather than declined (ps5_mem_commit_run_partial). T-006
+// (06/12/2026): 54 frames over 33.3 ms were fresh-commit storms of ~365 units a frame at ~121 us each, the cost of single
+// commits (allocation, fill-window map, fixed map: 779 + 479 ms of maps); a run of n costs about one unit's calls.
+// Never past the range, never over a unit that is not fresh, all-RW and unarmed (unit_fresh_batchable: memory the
+// guest mapped read-write and has not touched; it reads zeros as a fault would have given it), never over a unit
+// another thread holds (trylock), never more than PS5_MEM_UNIT * FR_MAX. The units committed ahead of the walk the
+// game does not reach stay committed zeros, packed or released by the governor as any cold unit.
+enum { FR_LOOK = 16, FR_MAX = 32 };
+static volatile int fr_on;
+static uint64_t fr_st[5];   // walks seen, runs committed, their units, runs too short (< 2), runs failed
+int ps5_fault_run_cap(int behind) { return behind >= 16 ? 32 : behind >= 8 ? 16 : 8; }
+int plat_mem_fault_run_mode(int on) {
+    __atomic_store_n(&fr_on, on ? 1 : 0, __ATOMIC_RELEASE);
+    return ps5_mem_commit_run_partial(on);
+}
+void plat_mem_fault_run_stats(uint64_t out[10]) {
+    for (int i = 0; i < 5; i++) out[i] = __atomic_exchange_n(&fr_st[i], 0, __ATOMIC_RELAXED);
+    ps5_mem_commit_run_stats(out + 5);
 }
 
 // Commit a locked run u[0..n) via ps5_mem_commit_run and update backing counters. Caller unlocks u[0..n).
@@ -785,6 +817,11 @@ void plat_mem_cost_ns(uint64_t out[PLAT_MEM_COST_N]) {
     out[PLAT_MEM_COST_BACK_FRESH] = ct[PS5_COMMIT_FRESH_NS], out[PLAT_MEM_COST_BACK_FRESH_N] = ct[PS5_COMMIT_FRESH_N];
     out[PLAT_MEM_COST_BACK_TOTAL] = __atomic_load_n(&back_total_ns, __ATOMIC_RELAXED);
     out[PLAT_MEM_COST_SPIN_WAIT] = ct[PS5_COMMIT_SPIN_NS], out[PLAT_MEM_COST_SPIN_SLEEPS] = ct[PS5_COMMIT_SPIN_SLEEPS];
+    uint64_t sp[2 * PS5_SPIN_N];
+    ps5_spin_times(sp);
+    out[PLAT_MEM_COST_SPIN_UNIT] = sp[PS5_SPIN_UNIT], out[PLAT_MEM_COST_SPIN_FW] = sp[PS5_SPIN_FW];
+    out[PLAT_MEM_COST_SPIN_SLAB] = sp[PS5_SPIN_SLAB], out[PLAT_MEM_COST_SPIN_ZP] = sp[PS5_SPIN_ZP];
+    out[PLAT_MEM_COST_SPIN_DCTX] = sp[PS5_SPIN_DCTX];
 }
 
 void plat_mem_protect_stats(void (*emit)(uintptr_t ra, uint64_t n, uint64_t ns, void *ctx), void *ctx) {
@@ -924,6 +961,14 @@ static volatile uint64_t up_slot[UP_SLOTS];      // queued unit addresses, 0 fre
 static volatile int up_helpers;                  // active (MKW_UNPACK_PAR), 0 off
 static int up_started;
 static volatile uint64_t up_queued_n, up_done_n, up_skip_n, up_full_n;
+// MKW_UNPACK_YIELD (default 0; "ab"): the helpers never make a faulting thread wait. A helper takes a decompression
+// context before the unit's lock and only with a try, never context 0 (a fault's: the game's threads and the replay's
+// read faults share PK_DCTX = 4 contexts with the 4 helpers, which could hold all of them), and leaves a unit whose lock
+// is taken to whoever holds it. Before, a helper took the unit's lock first and then waited for a context behind the
+// other helpers and the faults, so a game thread faulting on that unit waited on its lock for the whole queue: T-006
+// (06/12/2026) found 37 % of the unpack storms' time in spin waits, 1,493 sleeps in 15 frames, ~100 a frame.
+static volatile int up_yield;
+static volatile uint64_t up_noctx_n, up_busy_n;   // put back for want of a context, left to a lock holder
 
 static int up_queue(uint64_t addr) {   // signal-safe; 0 full
     static volatile uint32_t at;
@@ -960,7 +1005,7 @@ static void up_main(void *arg) {
     plat_thread_priority(PLAT_PRIO_ABOVE_NORMAL);   // (a game thread waits on what it unpacks)
     for (;;) {
         if (me >= __atomic_load_n(&up_helpers, __ATOMIC_RELAXED)) { usleep(2000); continue; }
-        int took = 0;
+        int took = 0, noctx = 0;
         for (uint32_t i = 0; i < UP_SLOTS; i++) {
             uint64_t a = __atomic_load_n(&up_slot[i], __ATOMIC_ACQUIRE);
             if (!a || !__atomic_compare_exchange_n(&up_slot[i], &a, 0, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) continue;
@@ -968,10 +1013,34 @@ static void up_main(void *arg) {
             VmRange *r = find_range_lockfree(a);
             Ps5MixedBlock *u = r ? find_unit_lockfree(r, a) : NULL;
             if (!u) continue;
-            unit_lock(u);
+            int di = -1;
+            if (__atomic_load_n(&up_yield, __ATOMIC_ACQUIRE)) {
+                if (!__atomic_load_n(&u->pack, __ATOMIC_ACQUIRE) || __atomic_load_n(&u->backing.committed, __ATOMIC_ACQUIRE)) {
+                    __atomic_add_fetch(&up_skip_n, 1, __ATOMIC_RELAXED);   // the walk got there first
+                    __atomic_store_n(&u->pk_queued, 0, __ATOMIC_RELEASE);
+                    continue;
+                }
+                di = pk_dctx_try(1);
+                if (di < 0) {   // every helper context busy: back in its slot for a later pass (or dropped if taken)
+                    uint64_t z = 0;
+                    if (!__atomic_compare_exchange_n(&up_slot[i], &z, a, 0, __ATOMIC_RELEASE, __ATOMIC_RELAXED))
+                        __atomic_store_n(&u->pk_queued, 0, __ATOMIC_RELEASE);
+                    __atomic_add_fetch(&up_noctx_n, 1, __ATOMIC_RELAXED);
+                    noctx = 1;
+                    break;
+                }
+                if (!unit_trylock(u)) {   // a fault (or another backing) has it: it unpacks the unit itself
+                    pk_dctx_give(di);
+                    __atomic_add_fetch(&up_busy_n, 1, __ATOMIC_RELAXED);
+                    __atomic_store_n(&u->pk_queued, 0, __ATOMIC_RELEASE);
+                    continue;
+                }
+            } else {
+                unit_lock(u);
+            }
             if (u->backing.reserved && u->live_pages && !u->backing.committed && u->pack) {
                 Ps5ProtBatch *outer = ps5_mem_batch_swap(NULL);
-                back_unit_locked(u, r->kind, 0, PLAT_BACK_RT_READ);
+                back_unit_locked_dc(u, r->kind, 0, PLAT_BACK_RT_READ, di);
                 ps5_mem_batch_swap(outer);
                 __atomic_add_fetch(&up_done_n, 1, __ATOMIC_RELAXED);
             } else {
@@ -979,8 +1048,10 @@ static void up_main(void *arg) {
             }
             __atomic_store_n(&u->pk_queued, 0, __ATOMIC_RELEASE);
             unit_unlock(u);
+            if (di >= 0) pk_dctx_give(di);
         }
-        if (!took) usleep(250);
+        if (noctx) usleep(100);
+        else if (!took) usleep(250);
     }
 }
 
@@ -994,6 +1065,13 @@ int plat_mem_unpack_par_mode(int n) {
     }
     __atomic_store_n(&up_helpers, n < up_started ? n : up_started, __ATOMIC_RELEASE);
     return 0;
+}
+int plat_mem_unpack_yield_mode(int on) {
+    __atomic_store_n(&up_yield, on ? 1 : 0, __ATOMIC_RELEASE);
+    return 0;
+}
+void plat_mem_unpack_yield_stats(uint64_t out[2]) {
+    out[0] = __atomic_exchange_n(&up_noctx_n, 0, __ATOMIC_RELAXED), out[1] = __atomic_exchange_n(&up_busy_n, 0, __ATOMIC_RELAXED);
 }
 void plat_mem_unpack_par_stats(uint64_t out[4]) {
     out[0] = __atomic_exchange_n(&up_queued_n, 0, __ATOMIC_RELAXED), out[1] = __atomic_exchange_n(&up_done_n, 0, __ATOMIC_RELAXED);
@@ -1033,7 +1111,8 @@ static void fault_handler(int sig, siginfo_t *si, void *uc) {
             if (committed && perm_ok && !unit->backing.committed) {
                 bool was_packed = unit->pack != NULL;
                 // Sequential fresh write walk: if the two preceding units are already committed, batch-commit up to 8
-                // consecutive fresh all-RW units in one syscall run using non-blocking trylocks (signal-safe).
+                // (MKW_FAULT_RUN: 8-32 by the walk behind) consecutive fresh all-RW units in one syscall run using
+                // non-blocking trylocks (signal-safe).
                 bool backed = false;
                 if (!was_packed && is_write && ps5_mem_commit_run_on() && unit_fresh_batchable(unit) &&
                     unit->backing.address >= r->base + 2 * (uint64_t)PS5_MEM_UNIT) {
@@ -1042,11 +1121,20 @@ static void fault_handler(int sig, siginfo_t *si, void *uc) {
                     Ps5MixedBlock *p2 = find_unit_lockfree(r, base - 2 * (uint64_t)PS5_MEM_UNIT);
                     if (p1 && p2 && __atomic_load_n(&p1->backing.committed, __ATOMIC_ACQUIRE) &&
                         __atomic_load_n(&p2->backing.committed, __ATOMIC_ACQUIRE)) {
-                        enum { FAULT_RUN = 8 };
-                        Ps5MixedBlock *run[FAULT_RUN];
+                        int cap = 8, fr = __atomic_load_n(&fr_on, __ATOMIC_ACQUIRE);
+                        if (fr) {   // MKW_FAULT_RUN: the longer the walk behind it, the longer the run
+                            int c = 2;
+                            for (; c < FR_LOOK && base >= r->base + (uint64_t)(c + 1) * PS5_MEM_UNIT; c++) {
+                                Ps5MixedBlock *pc = find_unit_lockfree(r, base - (uint64_t)(c + 1) * PS5_MEM_UNIT);
+                                if (!pc || !__atomic_load_n(&pc->backing.committed, __ATOMIC_ACQUIRE)) break;
+                            }
+                            cap = ps5_fault_run_cap(c);
+                            __atomic_add_fetch(&fr_st[0], 1, __ATOMIC_RELAXED);
+                        }
+                        Ps5MixedBlock *run[FR_MAX];
                         run[0] = unit;
                         int nr = 1;
-                        for (int k = 1; k < FAULT_RUN; k++) {
+                        for (int k = 1; k < cap; k++) {
                             uint64_t na = base + (uint64_t)k * PS5_MEM_UNIT;
                             if (na >= r->end) break;
                             Ps5MixedBlock *nx = find_unit_lockfree(r, na);
@@ -1058,6 +1146,12 @@ static void fault_handler(int sig, siginfo_t *si, void *uc) {
                             run[nr++] = nx;
                         }
                         if (nr >= 2) backed = commit_fresh_run_locked(run, nr, r->kind, 1, PLAT_BACK_WRITE_FAULT);
+                        if (fr) {
+                            if (nr < 2) __atomic_add_fetch(&fr_st[3], 1, __ATOMIC_RELAXED);
+                            else if (backed) __atomic_add_fetch(&fr_st[1], 1, __ATOMIC_RELAXED),
+                                             __atomic_add_fetch(&fr_st[2], (uint64_t)nr, __ATOMIC_RELAXED);
+                            else __atomic_add_fetch(&fr_st[4], 1, __ATOMIC_RELAXED);
+                        }
                         for (int k = 1; k < nr; k++) unit_unlock(run[k]);
                     }
                 }

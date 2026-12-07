@@ -137,7 +137,8 @@ static void ledger_fmt(char *out, size_t cap, const uint64_t *ns, double div) {
     static const char *const extra[LG_ALL - PERF_LG_N] = {
         "replay",     "prot_fault",  "prot_arm",  "prot_hold",  "prot_change", "prot_early", "unpack",
         "prot_calls", "back_alloc",  "back_map",  "back_fill",  "back_fixed",  "back_fresh", "back_fresh_n",
-        "back_total", "back_spin",   "back_spin_sleeps"};
+        "back_total", "back_spin",   "back_spin_sleeps", "spin_unit", "spin_fw",     "spin_slab",   "spin_zp",
+        "spin_dctx"};
     size_t o = 0;
     out[0] = 0;
     for (int i = 0; i < LG_ALL && o < cap; i++) {
@@ -629,6 +630,44 @@ static void commit_run_placement(void) {
     applied = on;
 }
 
+// MKW_FAULT_RUN (default 0, on in the PS5 profile, cfg.c; "ab"): a write fault's fresh run as long as the walk behind
+// it allows, up to 32 units, and runs from partial guest slabs instead of declined (ps5_guest_memory.c
+// plat_mem_fault_run_mode). TRACE=perf: the fault runs and every caller's commit runs every 600 presents.
+static void fault_run_placement(uint64_t frame) {
+    static int mode = -1, applied = -1;
+    if (mode < 0) {
+        mode = rt_knob("FAULT_RUN", "0");
+        if (mode && plat_mem_fault_run_mode(0) < 0) mode = 0, applied = 0;
+        else if (mode) rt_log("mem: write faults' fresh runs up to 32 units%s (MKW_FAULT_RUN)", mode == 2 ? " in the B blocks" : "");
+    }
+    int on = RT_KNOB_ON(mode);
+    if (on != applied && mode) plat_mem_fault_run_mode(on), applied = on;
+    if ((rt_trace & RT_TRACE_PERF) && frame % 600 == 0) {
+        uint64_t s[10];
+        plat_mem_fault_run_stats(s);
+        if (s[0] || s[5] || s[7])
+            rt_log("perf: frame %llu: fault runs: %llu walks, %llu runs of %llu units, %llu short, %llu failed; commit runs: "
+                   "%llu of %llu units, %llu declined, %llu from partial slabs, %llu failed (MKW_FAULT_RUN)",
+                   (unsigned long long)frame, (unsigned long long)s[0], (unsigned long long)s[1], (unsigned long long)s[2],
+                   (unsigned long long)s[3], (unsigned long long)s[4], (unsigned long long)s[5], (unsigned long long)s[6],
+                   (unsigned long long)s[7], (unsigned long long)s[8], (unsigned long long)s[9]);
+    }
+}
+
+// MKW_UNPACK_YIELD (default 0, on in the PS5 profile, cfg.c; "ab"): the unpack-ahead helpers take a decompression
+// context with a try, never the faults' own, before the unit's lock, and leave a locked unit to its holder
+// (ps5_guest_memory.c up_main).
+static void unpack_yield_placement(void) {
+    static int mode = -1, applied = -1;
+    if (mode < 0) {
+        mode = rt_knob("UNPACK_YIELD", "0");
+        if (mode && plat_mem_unpack_yield_mode(0) < 0) mode = 0, applied = 0;
+        else if (mode) rt_log("mem: unpack helpers never make a fault wait%s (MKW_UNPACK_YIELD)", mode == 2 ? " in the B blocks" : "");
+    }
+    int on = RT_KNOB_ON(mode);
+    if (on != applied && mode) plat_mem_unpack_yield_mode(on), applied = on;
+}
+
 // MKW_UNPACK_PAR=N (default 0; "ab": N in the B blocks): N helpers unpack ahead of sequential walks through packed
 // memory (ps5_guest_memory.c up_ahead). TRACE=perf: their counts every 600 presents.
 static void unpack_par_placement(uint64_t frame) {
@@ -644,11 +683,13 @@ static void unpack_par_placement(uint64_t frame) {
     int on = n && RT_KNOB_ON(mode) ? n : 0;
     if (on != applied) plat_mem_unpack_par_mode(on), applied = on;
     if (n && (rt_trace & RT_TRACE_PERF) && frame % 600 == 0) {
-        uint64_t s[4];
+        uint64_t s[4], y[2];
         plat_mem_unpack_par_stats(s);
+        plat_mem_unpack_yield_stats(y);
         rt_log("perf: frame %llu: unpack ahead: %llu queued, %llu unpacked by the helpers, %llu reached first by the walk, "
-               "%llu not queued (full) (MKW_UNPACK_PAR)", (unsigned long long)frame, (unsigned long long)s[0],
-               (unsigned long long)s[1], (unsigned long long)s[2], (unsigned long long)s[3]);
+               "%llu not queued (full); put back for a context %llu, left to a fault %llu (MKW_UNPACK_PAR, MKW_UNPACK_YIELD)",
+               (unsigned long long)frame, (unsigned long long)s[0], (unsigned long long)s[1], (unsigned long long)s[2],
+               (unsigned long long)s[3], (unsigned long long)y[0], (unsigned long long)y[1]);
     }
 }
 
@@ -702,6 +743,8 @@ void perf_present(uint64_t frame) {
     fill_window_placement();
     dmem_zone_placement();
     commit_run_placement();
+    fault_run_placement(frame);
+    unpack_yield_placement();
     unpack_par_placement(frame);
     if (__atomic_load_n(&overlay, __ATOMIC_RELAXED))   // the overlay's only cost while it is off: this branch
         perfmon_frame(now, d, frame_ns, rep, __atomic_load_n(&counts[PERF_CNT_TEX_UP], __ATOMIC_RELAXED));

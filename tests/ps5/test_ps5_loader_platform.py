@@ -69,6 +69,7 @@ def test_ps5_loader_platform(tmp_path: Path) -> None:
             "-DZP_TOP_AVAIL=UINT64_MAX",   # nor has units allocated ahead (ps5_memory.c)
             "-DDMEM_HIGH_STEP=131072",   # MKW_DMEM_ZONE: 2-unit step so the 16-unit model tests top-down packing
             "-DPS5_SLAB_SHIFT=18",   # MKW_GUEST_SLAB: 256 KiB (4-unit) slabs so the 16-unit model has 4 full slabs
+            "-DPS5_SLAB_RUN_FREE=2",   # MKW_FAULT_RUN: partial slabs' free-units rule reachable in the 16-unit model
             f"-I{platform}",
             *(f"-I{ROOT / 'runtime' / d}" for d in ("", "core/memory", "core/base", "core/kernel", "core/diag", "cpu")),
             f"-I{tmp_path}",

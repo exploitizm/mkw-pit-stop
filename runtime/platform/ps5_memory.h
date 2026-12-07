@@ -59,16 +59,24 @@ void ps5_mem_commit_times(uint64_t out[PS5_COMMIT_N]);
 // variable, so it was a guest thread off its CPU: the PS5 scheduler neither preempts a running thread for a woken one
 // nor moves a queued one while no CPU of its mask is idle (the CCX livelock of 2310222c). Signal-safe (nanosleep,
 // errno kept), for the fault handler.
+// Which lock a wait was for (ps5_spin_times, MKW_TRACE=perf's spin_* ledger entries): T-006 (06/12/2026) found 37 % of
+// the unpack storms' time in these waits and could not say which lock they were.
+enum { PS5_SPIN_OTHER, PS5_SPIN_UNIT, PS5_SPIN_FW, PS5_SPIN_SLAB, PS5_SPIN_ZP, PS5_SPIN_DCTX, PS5_SPIN_N };
 typedef struct {
     uint64_t t0;       // first failed try, 0 none yet
     uint32_t sleeps;
+    uint32_t id;       // PS5_SPIN_*: the lock waited for (0 when not said)
 } Ps5SpinWait;
 void ps5_spin_wait(Ps5SpinWait *w);         // one step of the wait, after a failed try
-void ps5_spin_done(const Ps5SpinWait *w);   // the lock is taken: the wait into the PS5_COMMIT_SPIN_* totals
+void ps5_spin_done(const Ps5SpinWait *w);   // the lock is taken: the wait into the PS5_COMMIT_SPIN_* totals and w->id's
 void ps5_spin_lock_slow(volatile void *lock);
-static inline void ps5_spin_lock(volatile void *lock) {   // a byte for __atomic_test_and_set, cleared to unlock
-    if (__builtin_expect(__atomic_test_and_set(lock, __ATOMIC_ACQUIRE), 0)) ps5_spin_lock_slow(lock);
+void ps5_spin_lock_slow_id(volatile void *lock, int id);
+static inline void ps5_spin_lock_id(volatile void *lock, int id) {   // a byte for __atomic_test_and_set, cleared to unlock
+    if (__builtin_expect(__atomic_test_and_set(lock, __ATOMIC_ACQUIRE), 0)) ps5_spin_lock_slow_id(lock, id);
 }
+static inline void ps5_spin_lock(volatile void *lock) { ps5_spin_lock_id(lock, PS5_SPIN_OTHER); }
+// Running totals (never reset) of the waits by lock: ns[PS5_SPIN_N] then sleeps[PS5_SPIN_N].
+void ps5_spin_times(uint64_t out[2 * PS5_SPIN_N]);
 static inline void ps5_spin_unlock(volatile void *lock) { __atomic_clear((volatile char *)lock, __ATOMIC_RELEASE); }
 typedef enum { PS5_MEM_NONE, PS5_MEM_READ, PS5_MEM_RW } Ps5MemProt;
 int ps5_mem_protect_native(Ps5MemBlock *block, size_t offset, size_t bytes, Ps5MemProt protection);
@@ -119,6 +127,12 @@ void ps5_mem_dmem_holes_publish(const int64_t (*areas)[2], int n, uint64_t *scra
 // MKW_DMEM_BESTFIT's placements, listed areas found taken since, and areas the last scan listed.
 void ps5_mem_dmem_bestfit_stats(uint64_t out[3]);
 int ps5_mem_commit_run_mode(int on);   // MKW_COMMIT_RUN: ps5_mem_commit_run allowed
+// MKW_FAULT_RUN: with MKW_GUEST_SLAB, a run declined for the free units partial slabs hold is taken from a partial slab
+// with that many free in a row instead (no new slab), and declined only when none has them.
+int ps5_mem_commit_run_partial(int on);
+// Since the last call: runs committed, their units, runs declined (bad request: slab rule or no partial room), runs
+// taken from a partial slab under the free-units rule, runs failed otherwise (allocation, map).
+void ps5_mem_commit_run_stats(uint64_t out[5]);
 bool ps5_mem_commit_run_on(void);
 uint64_t ps5_mem_fill_window_flushes(void);   // since the last call
 // MKW_MAP_PROBE: one 2 MiB fixed map against 32 of 64 KiB, their unmaps, a part released on its own; the line into out
