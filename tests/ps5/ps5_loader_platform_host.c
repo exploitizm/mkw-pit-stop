@@ -1107,6 +1107,71 @@ static void test_fault_run(uint64_t base) {
     puts("fault run: caps 8/16/32, runs stop at a unit not fresh and at the commit's end, partial-slab runs, all zeros");
 }
 
+// MKW_COMMIT_SPLIT: when partial slabs hold >= PS5_SLAB_RUN_FREE free units and no single partial slab has a
+// contiguous run of length n, split across the largest contiguous partial-slab runs >= 2 (zero new OS slabs, zero
+// declines); when partial slabs are checkerboarded (no run >= 2) and free_units < PS5_SLAB_RUN_FREE_HARD with n >= 4,
+// fall back to a fresh OS slab instead of declining to 1-unit syscalls.
+static void test_commit_split(uint64_t base) {
+    assert(allocations == 0);
+    assert(!plat_mem_guest_slab_mode(1) && !plat_mem_commit_run_mode(1) && !plat_mem_fault_run_mode(1));
+    assert(!plat_mem_commit_split_mode(1));
+    uint64_t st[10], sp[3], sl[5];
+    plat_mem_fault_run_stats(st);
+    plat_mem_commit_split_stats(sp);
+
+    // Case A: Two 4-unit slabs, each with 2 contiguous free units (4 free total >= PS5_SLAB_RUN_FREE=2).
+    // A 4-unit run splits into 2x 2-unit partial-slab runs with 0 new OS slabs and 0 declines.
+    assert(plat_mem_commit(base, 12 * UNIT));
+    assert(plat_mem_back_hold(base, 4 * UNIT));             // slab 0 full
+    assert(plat_mem_back_hold(base + 4 * UNIT, 4 * UNIT));  // slab 1 full
+    assert(plat_mem_decommit(base + 2 * UNIT, 2 * UNIT) && plat_mem_commit(base + 2 * UNIT, 2 * UNIT));
+    assert(plat_mem_decommit(base + 6 * UNIT, 2 * UNIT) && plat_mem_commit(base + 6 * UNIT, 2 * UNIT));
+    ps5_mem_guest_slab_stats(sl);
+    assert(sl[0] == 2 && sl[1] == 4);
+    plat_mem_fault_run_stats(st);
+    plat_mem_commit_split_stats(sp);
+    assert(plat_mem_back_hold(base + 8 * UNIT, 4 * UNIT));
+    plat_mem_fault_run_stats(st);
+    plat_mem_commit_split_stats(sp);
+    ps5_mem_guest_slab_stats(sl);
+    assert(st[5] == 2 && st[6] == 4 && st[7] == 0 && st[8] == 2);   // 2 partial runs of 2 units, 0 declines
+    assert(sp[0] >= 1 && sp[1] >= 1 && sp[2] == 0);                 // split across partial slabs, 0 fresh-slab fallbacks
+    assert(sl[0] == 2 && sl[1] == 0);                               // still 2 slabs, both now full
+    for (int u = 8; u < 12; u++) {
+        volatile uint8_t *q = (volatile uint8_t *)(uintptr_t)(base + (uint64_t)u * UNIT);
+        assert(q[0] == 0 && q[UNIT - 1] == 0);
+        q[0] = (uint8_t)(0x70 + u);
+    }
+    for (int u = 8; u < 12; u++) assert(*(volatile uint8_t *)(uintptr_t)(base + (uint64_t)u * UNIT) == (uint8_t)(0x70 + u));
+
+    // Case B: Checkerboarded partial slab (free units 1 and 3: max contiguous run = 1, free_units = 2 >= RUN_FREE).
+    // A 4-unit run falls back to 1 fresh OS slab (0 declines, sp[2] == 1).
+    assert(plat_mem_decommit(base, 12 * UNIT));
+    plat_mem_guest_slab_trim();
+    assert(allocations == 0);
+    assert(plat_mem_commit(base, 8 * UNIT));
+    assert(plat_mem_back_hold(base, 4 * UNIT));
+    assert(plat_mem_decommit(base + 1 * UNIT, UNIT) && plat_mem_decommit(base + 3 * UNIT, UNIT));
+    assert(plat_mem_commit(base + 1 * UNIT, UNIT) && plat_mem_commit(base + 3 * UNIT, UNIT));
+    ps5_mem_guest_slab_stats(sl);
+    assert(sl[0] == 1 && sl[1] == 2);
+    plat_mem_fault_run_stats(st);
+    plat_mem_commit_split_stats(sp);
+    assert(plat_mem_back_hold(base + 4 * UNIT, 4 * UNIT));
+    plat_mem_fault_run_stats(st);
+    plat_mem_commit_split_stats(sp);
+    assert(st[5] == 1 && st[6] == 4 && st[7] == 0);   // 1 fresh-slab run of 4 units, 0 declines
+    assert(sp[2] == 1);                               // fresh-slab fallback counted
+    for (int u = 4; u < 8; u++) assert(*(volatile uint8_t *)(uintptr_t)(base + (uint64_t)u * UNIT + 5) == 0);
+
+    assert(plat_mem_decommit(base, 8 * UNIT));
+    plat_mem_guest_slab_trim();
+    assert(!plat_mem_commit_split_mode(0) && !plat_mem_fault_run_mode(0) && !plat_mem_commit_run_mode(0) &&
+           !plat_mem_guest_slab_mode(0));
+    assert(allocations == 0);
+    puts("commit split: partial-slab runs split with 0 declines and 0 new slabs; checkerboard falls back to fresh slab");
+}
+
 static void test_memory(void) {
     uint64_t boundary = sample + UNIT, tail = boundary - PAGE;
     uint64_t alias_end = RT_ALIAS_BASE + RT_ALIAS_SIZE;
@@ -1280,6 +1345,7 @@ static void test_memory(void) {
     test_guest_slab(RT_ALIAS_BASE + 144 * UNIT);
     test_dmem_bestfit(RT_ALIAS_BASE + 144 * UNIT);
     test_fault_run(RT_ALIAS_BASE + 160 * UNIT);
+    test_commit_split(RT_ALIAS_BASE + 160 * UNIT);
     // MKW_UNPACK_YIELD: the same walk through packed units with the helpers yielding to faults: every byte as written
     assert(!plat_mem_unpack_yield_mode(1));
     test_unpack_par(RT_ALIAS_BASE + 64 * UNIT);

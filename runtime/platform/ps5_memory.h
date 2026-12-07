@@ -104,6 +104,13 @@ int ps5_mem_decommit(Ps5MemBlock *block);
 // fixed guest map; each block may still be decommitted and released individually afterwards (MKW_MAP_PROBE, 28/11/2026).
 // On failure nothing is left committed and the caller falls back to single-unit commits. Caller holds every unit's lock.
 int ps5_mem_commit_run(Ps5MemBlock *const *blocks, int n);
+// MKW_COMMIT_SPLIT: commit up to n contiguous fresh units (at least 2 when splitting across partial slabs, or a fresh
+// OS slab when partial slabs are checkerboarded below the hard cap); *committed receives the units committed (0 on error).
+int ps5_mem_commit_run_part(Ps5MemBlock *const *blocks, int n, int *committed);
+int ps5_mem_commit_run_split_mode(int on);
+bool ps5_mem_commit_run_split_on(void);
+// Since the last call: runs split into sub-runs, partial-slab sub-runs committed, fresh-slab fallbacks.
+void ps5_mem_commit_run_split_stats(uint64_t out[3]);
 int ps5_mem_decommit_run(Ps5MemBlock *const *blocks, int n);
 int ps5_mem_release(Ps5MemBlock *block);
 // MKW_ZERO_POOL: released units are kept and zeroed on a thread of their own ("zeropool"), and fresh commits take one

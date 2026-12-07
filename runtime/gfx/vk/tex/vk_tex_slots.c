@@ -486,8 +486,19 @@ static void peek_range(void *arg, uint32_t i0, uint32_t i1) {
     }
 }
 
-int vk_texture_precheck_par(const uint32_t *ids, int n, uint32_t ep) {
-    if (n < 64 || !tex_snap_scoped() || vk_tex_reg_limit) return 0;
+typedef struct { uint64_t lo, hi; } RearmSpan;
+static RearmSpan *rm_spans;
+static uint32_t rm_cap;
+
+static int rearm_span_cmp(const void *a, const void *b) {
+    const RearmSpan *x = a, *y = b;
+    if (x->lo != y->lo) return x->lo < y->lo ? -1 : 1;
+    return x->hi < y->hi ? -1 : x->hi > y->hi ? 1 : 0;
+}
+
+int vk_texture_precheck_par(const uint32_t *ids, int n, uint32_t ep, int rearm_unlock, uint64_t *rearm_ns) {
+    if (rearm_ns) *rearm_ns = 0;
+    if ((!rearm_unlock && n < 64) || n <= 0 || !tex_snap_scoped() || vk_tex_reg_limit) return 0;
     if ((uint32_t)n > pk_cap) {
         uint32_t c = pk_cap ? pk_cap : 4096;
         while (c < (uint32_t)n) c *= 2;
@@ -510,11 +521,31 @@ int vk_texture_precheck_par(const uint32_t *ids, int n, uint32_t ep) {
         if (e->arm_pending && !pending) continue;
         pk_items[m++] = (PeekItem){.s = s, .e = e, .id = id, .prev = e->wgen, .pending = pending};
     }
-    if (m < 64 || !astc_mt_for(peek_range, pk_items, m, 64)) return 0;   // (pool busy: the serial path does all)
+    if (!m) return 0;
+    if (m >= 64) {
+        if (!astc_mt_for(peek_range, pk_items, m, 64)) {
+            if (!rearm_unlock) return 0;
+            peek_range(pk_items, 0, m);
+        }
+    } else if (rearm_unlock) {
+        peek_range(pk_items, 0, m);
+    } else {
+        return 0;
+    }
     int done = 0;
+    uint32_t nr = 0;
     for (uint32_t i = 0; i < m; i++) {
         PeekItem *it = &pk_items[i];
         Tex *e = it->e;
+        if (it->res == -2 && rearm_unlock && !it->pending && e->t.L.size) {
+            if (nr == rm_cap) {
+                uint32_t c = rm_cap ? rm_cap * 2 : 256;
+                RearmSpan *p = realloc(rm_spans, sizeof *p * c);
+                if (p) rm_spans = p, rm_cap = c;
+            }
+            if (nr < rm_cap) rm_spans[nr++] = (RearmSpan){e->pub.addr, e->pub.addr + e->t.L.size};
+            continue;
+        }
         if (it->res != 0 || it->s->cepoch == ep) continue;
         if (e->checked != ep) {   // (two slots of one entry: the first marks it)
             if (e->sparse && e->seen != ep) vk_sparse_touch(e->pub.image);
@@ -526,6 +557,32 @@ int vk_texture_precheck_par(const uint32_t *ids, int n, uint32_t ep) {
         it->s->cepoch = ep;
         __atomic_store_n(&schk[it->id], (uint64_t)ep << 32 | it->s->cgen, __ATOMIC_RELEASE);
         done++;
+    }
+    // MKW_PRECHECK_REARM_UNLOCK (default 0, on in the PS5 profile, cfg.c; "ab"): query and re-arm the dirty spans (res == -2) outside tex_lock so
+    // chunk workers and game threads never wait on tex_lock behind 1-8 MiB sceKernelMprotect calls. Only copied
+    // (lo, hi) guest address spans are touched while unlocked; no Tex* pointer is dereferenced. Only spans that this
+    // exact submit's serial make_fresh_snap is about to query microseconds later are armed (zero speculative arming).
+    if (nr > 0) {
+        if (nr > 1) {
+            qsort(rm_spans, nr, sizeof *rm_spans, rearm_span_cmp);
+            uint32_t out = 0;
+            for (uint32_t i = 1; i < nr; i++) {
+                if (rm_spans[i].lo <= rm_spans[out].hi) {
+                    if (rm_spans[i].hi > rm_spans[out].hi) rm_spans[out].hi = rm_spans[i].hi;
+                } else {
+                    rm_spans[++out] = rm_spans[i];
+                }
+            }
+            nr = out + 1;
+        }
+        uint64_t rt0 = plat_now_ns();
+        unlock();
+        for (uint32_t i = 0; i < nr; i++) {
+            uint32_t dummy = 0;
+            vk_mem_changed_scoped(rm_spans[i].lo, rm_spans[i].hi - rm_spans[i].lo, 0, &dummy);
+        }
+        lock();
+        if (rearm_ns) *rearm_ns = plat_now_ns() - rt0;
     }
     return done;
 }
