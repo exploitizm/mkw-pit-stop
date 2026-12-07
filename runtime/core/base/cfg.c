@@ -272,6 +272,7 @@ static const CfgRow rows[] = {
     K("CAP_FROM_INIT"),
     K("COLD_CENSUS"),
     K("COMMIT_RUN"),
+    K("COMMIT_SPLIT"),
     K("COMPUTE_WRITTEN"),
     K("COPY_MARKS"),
     K("CORE_DIAG"),
@@ -406,6 +407,7 @@ static const CfgRow rows[] = {
     K("POOL_SPILL"),
     K("PRECHECK_MAKE"),
     K("PRECHECK_PAR"),
+    K("PRECHECK_REARM_UNLOCK"),
     K("PRECHECK_YIELD"),
     K("PRECHECK_YIELD_TIME"),
     K("PRESENT_COPY"),
@@ -924,6 +926,14 @@ static const struct { const char *key, *value; } PS5[] = {
     // 35,008 -> 10,687 (-69 %), busy time -0.64 ms/frame.
     {"FAULT_RUN", "1"},
     {"UNPACK_YIELD", "1"},
+    // Declined partial-slab commit runs split across the largest contiguous partial-slab runs >= 2 (with fresh-slab
+    // fallback only when checkerboarded below 64 MiB free, ps5_memory.c MKW_COMMIT_SPLIT), and dirty precheck spans
+    // (peek == -2) queried and re-armed outside tex_lock before the serial loop (vk_tex_slots.c
+    // MKW_PRECHECK_REARM_UNLOCK). Console A/B (T-015, 07/12/2026, two Knockout rallies with MKW_FIXED_RES=1, MKW_AB=6):
+    // frames > 33.3 ms 100 -> 55 (-45 %, in-race 71 -> 53, transitions 29 -> 2), ms over 16.7 2,525 -> 1,512 ms (-40 %),
+    // back_fresh -26.8 %, precheck -0.052 ms/f, texlock -0.034 ms/f, prot_fault unchanged (+0.001 ms/f), largest_min 257 MiB.
+    {"COMMIT_SPLIT", "1"},
+    {"PRECHECK_REARM_UNLOCK", "1"},
     // The console's own controller: PlayStation icons rather than auto, which guesses from the pad's labels (Xbox when
     // it reports none), and the DualSense's vibration at 100 % (the table's 130 % suits PC pads; asked for by the user,
     // 24/11/2026). Both stay in Pit Stop > Controls.

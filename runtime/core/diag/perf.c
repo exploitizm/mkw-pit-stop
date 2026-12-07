@@ -643,15 +643,32 @@ static void fault_run_placement(uint64_t frame) {
     int on = RT_KNOB_ON(mode);
     if (on != applied && mode) plat_mem_fault_run_mode(on), applied = on;
     if ((rt_trace & RT_TRACE_PERF) && frame % 600 == 0) {
-        uint64_t s[10];
+        uint64_t s[10], sp[3];
         plat_mem_fault_run_stats(s);
+        plat_mem_commit_split_stats(sp);
         if (s[0] || s[5] || s[7])
             rt_log("perf: frame %llu: fault runs: %llu walks, %llu runs of %llu units, %llu short, %llu failed; commit runs: "
-                   "%llu of %llu units, %llu declined, %llu from partial slabs, %llu failed (MKW_FAULT_RUN)",
+                   "%llu of %llu units, %llu declined, %llu from partial slabs, %llu failed; split %llu (%llu partial, %llu fresh) "
+                   "(MKW_FAULT_RUN, MKW_COMMIT_SPLIT)",
                    (unsigned long long)frame, (unsigned long long)s[0], (unsigned long long)s[1], (unsigned long long)s[2],
                    (unsigned long long)s[3], (unsigned long long)s[4], (unsigned long long)s[5], (unsigned long long)s[6],
-                   (unsigned long long)s[7], (unsigned long long)s[8], (unsigned long long)s[9]);
+                   (unsigned long long)s[7], (unsigned long long)s[8], (unsigned long long)s[9],
+                   (unsigned long long)sp[0], (unsigned long long)sp[1], (unsigned long long)sp[2]);
     }
+}
+
+// MKW_COMMIT_SPLIT (default 0, on in the PS5 profile, cfg.c; "ab"): when a multi-unit commit run is declined under partial_only because no single
+// partial slab holds n contiguous free units, split across the largest contiguous partial-slab runs >= 2 (or allocate
+// a fresh OS slab when partial slabs are checkerboarded below the hard cap) instead of falling back to 1-unit syscalls.
+static void commit_split_placement(void) {
+    static int mode = -1, applied = -1;
+    if (mode < 0) {
+        mode = rt_knob("COMMIT_SPLIT", "0");
+        if (mode && plat_mem_commit_split_mode(0) < 0) mode = 0, applied = 0;
+        else if (mode) rt_log("mem: declined partial-slab commit runs split across partial slabs%s (MKW_COMMIT_SPLIT)", mode == 2 ? " in the B blocks" : "");
+    }
+    int on = RT_KNOB_ON(mode);
+    if (on != applied && mode) plat_mem_commit_split_mode(on), applied = on;
 }
 
 // MKW_UNPACK_YIELD (default 0, on in the PS5 profile, cfg.c; "ab"): the unpack-ahead helpers take a decompression
@@ -744,6 +761,7 @@ void perf_present(uint64_t frame) {
     dmem_zone_placement();
     commit_run_placement();
     fault_run_placement(frame);
+    commit_split_placement();
     unpack_yield_placement();
     unpack_par_placement(frame);
     if (__atomic_load_n(&overlay, __ATOMIC_RELAXED))   // the overlay's only cost while it is off: this branch

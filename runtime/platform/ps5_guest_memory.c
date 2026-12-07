@@ -730,18 +730,40 @@ void plat_mem_fault_run_stats(uint64_t out[10]) {
     for (int i = 0; i < 5; i++) out[i] = __atomic_exchange_n(&fr_st[i], 0, __ATOMIC_RELAXED);
     ps5_mem_commit_run_stats(out + 5);
 }
+int plat_mem_commit_split_mode(int on) { return ps5_mem_commit_run_split_mode(on); }
+void plat_mem_commit_split_stats(uint64_t out[3]) { ps5_mem_commit_run_split_stats(out); }
 
-// Commit a locked run u[0..n) via ps5_mem_commit_run and update backing counters. Caller unlocks u[0..n).
+// Commit a locked run u[0..n) via ps5_mem_commit_run (or split across partial slabs / fresh OS slab when
+// MKW_COMMIT_SPLIT is on) and update backing counters. Caller unlocks u[0..n).
 static bool commit_fresh_run_locked(Ps5MixedBlock *const *u, int n, RangeKind kind, int in_signal, int cause) {
     Ps5MemBlock *b[32];
     for (int i = 0; i < n; i++) b[i] = &u[i]->backing;
     uint64_t bt0 = plat_now_ns();
-    if (ps5_mem_commit_run(b, n)) return false;
+    int done = 0;
+    if (!ps5_mem_commit_run_split_on()) {
+        if (ps5_mem_commit_run(b, n)) return false;
+        done = n;
+    } else {
+        while (done < n) {
+            int rem = n - done;
+            if (rem >= 2) {
+                int k = 0;
+                if (!ps5_mem_commit_run_part(b + done, rem, &k) && k > 0) {
+                    done += k;
+                    continue;
+                }
+                if (done == 0) return false;   // nothing committed: caller falls back to single-unit path
+            }
+            // Trailing single unit (or remainder after an earlier sub-run succeeded): commit individually.
+            if (ps5_mem_commit(b[done], NULL)) break;
+            done++;
+        }
+    }
     uint64_t bdt = plat_now_ns() - bt0;
-    __atomic_add_fetch(&backed_units[kind], (size_t)n, __ATOMIC_RELAXED);
-    if ((unsigned)cause < PLAT_BACK_N) __atomic_add_fetch(&backed_by_cause[cause], (uint64_t)n, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&backed_units[kind], (size_t)done, __ATOMIC_RELAXED);
+    if ((unsigned)cause < PLAT_BACK_N) __atomic_add_fetch(&backed_by_cause[cause], (uint64_t)done, __ATOMIC_RELAXED);
     __atomic_add_fetch(&back_total_ns, bdt, __ATOMIC_RELAXED);
-    for (int i = 0; i < n; i++) {
+    for (int i = 0; i < done; i++) {
         back_note(u[i]->backing.address, i == 0 ? bdt : 0, 0, cause, (int)kind);
         prot_watch_touch(u[i]->backing.address, PS5_MEM_UNIT);
     }
@@ -754,7 +776,7 @@ static bool commit_fresh_run_locked(Ps5MixedBlock *const *u, int n, RangeKind ki
                                       __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
         log_backed_totals("summary", u[0]->backing.address, 0, in_signal);
     }
-    return true;
+    return done == n;
 }
 
 static VmRange **range_slot(uint64_t address) {

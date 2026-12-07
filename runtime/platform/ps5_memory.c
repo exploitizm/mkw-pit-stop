@@ -379,6 +379,102 @@ static int slab_alloc_from_os(int64_t *base) {
     return rc;
 }
 
+// Longest contiguous run of 1-bits in mask, capped at cap (2..32); *bit_out receives its lowest bit.
+static int slab_longest_run(uint32_t mask, int cap, int *bit_out) {
+    int best_len = 0, best_bit = -1;
+    while (mask) {
+        int b = __builtin_ctz(mask);
+        uint32_t shifted = mask >> b;
+        int len = shifted == 0xFFFFFFFFu ? 32 : __builtin_ctz(~shifted);
+        if (len > cap) len = cap;
+        if (len > best_len) {
+            best_len = len;
+            best_bit = b;
+            if (best_len >= cap) break;
+        }
+        if (b + len >= 32) break;
+        mask &= ~(((1u << len) - 1u) << b);
+    }
+    *bit_out = best_bit;
+    return best_len;
+}
+
+// MKW_COMMIT_SPLIT: under partial_only, when no single partial slab has max_n contiguous free units, take the longest
+// contiguous run >= 2 from any partial slab (scanning from the fullest free bucket down). If partial slabs are
+// completely checkerboarded (no run >= 2) and free_units < PS5_SLAB_RUN_FREE_HARD with max_n >= 4, allocate a fresh
+// OS slab (via DMEM_BESTFIT) instead of falling back to 1-unit syscalls.
+#ifndef PS5_SLAB_RUN_FREE_HARD
+#define PS5_SLAB_RUN_FREE_HARD 1024   // 64 MiB cap on partial-slab free units for fresh-slab fallback (tests: fewer)
+#endif
+static int slab_alloc_run_best(int max_n, int *got_n, int64_t *phys, int *from_fresh) {
+    *got_n = 0;
+    *from_fresh = 0;
+    if (!__atomic_load_n(&slab_on, __ATOMIC_ACQUIRE) || max_n < 2) return PS5_MEM_BAD_REQUEST;
+    int cap = max_n > (int)PS5_SLAB_UNITS ? (int)PS5_SLAB_UNITS : max_n;
+    slab_lock();
+    slab_init_lists_locked();
+    int best_len = 0, best_bit = -1;
+    int32_t best_idx = -1;
+    uint8_t best_fc = 0;
+    // Scan buckets from highest free_count down to 2: stop as soon as we find a run >= cap or >= remaining max bucket.
+    uint64_t buckets = slab_nonempty & (~0ull << 2);
+    while (buckets) {
+        unsigned fc = 63u - (unsigned)__builtin_clzll(buckets);
+        if ((int)fc <= best_len) break;
+        buckets &= ~(1ull << fc);
+        int32_t idx = slab_head[fc];
+        for (int tries = 0; idx >= 0 && tries < 8; idx = slab_tab[idx].next, tries++) {
+            int b = -1;
+            int len = slab_longest_run(slab_tab[idx].free_mask, cap, &b);
+            if (len > best_len) {
+                best_len = len;
+                best_bit = b;
+                best_idx = idx;
+                best_fc = (uint8_t)fc;
+                if (best_len >= cap) break;
+            }
+        }
+        if (best_len >= cap) break;
+    }
+    if (best_len >= 2) {
+        slab_unlink_locked(best_idx, best_fc);
+        if (best_fc == PS5_SLAB_UNITS) slab_empty_n--;
+        uint32_t take = best_len == 32 ? 0xFFFFFFFFu : ((1u << best_len) - 1u);
+        slab_tab[best_idx].free_mask &= ~(take << best_bit);
+        uint8_t nfc = (uint8_t)(best_fc - (unsigned)best_len);
+        slab_tab[best_idx].free_count = nfc;
+        if (nfc > 0) slab_link_locked(best_idx, nfc);
+        slab_st_free_units -= (uint64_t)best_len;
+        slab_unlock();
+        *got_n = best_len;
+        *phys = ((int64_t)best_idx << PS5_SLAB_SHIFT) + (int64_t)best_bit * PS5_MEM_UNIT;
+        return 0;
+    }
+    uint64_t cur_free = slab_st_free_units;
+    slab_unlock();
+    if (cap >= 4 && cur_free < PS5_SLAB_RUN_FREE_HARD) {
+        int64_t base = 0;
+        if (!slab_alloc_from_os(&base)) {
+            int32_t idx = (int32_t)(base >> PS5_SLAB_SHIFT);
+            uint32_t take = cap == 32 ? 0xFFFFFFFFu : ((1u << cap) - 1u);
+            uint32_t rem = PS5_SLAB_FULL_MASK & ~take;
+            uint8_t nfc = (uint8_t)(PS5_SLAB_UNITS - (unsigned)cap);
+            slab_lock();
+            slab_init_lists_locked();
+            slab_tab[idx] = (Ps5GuestSlab){.free_mask = rem, .prev = -1, .next = -1, .owned = 1, .free_count = nfc};
+            if (nfc > 0) slab_link_locked(idx, nfc);
+            slab_st_active++;
+            slab_st_free_units += nfc;
+            slab_unlock();
+            *got_n = cap;
+            *phys = base;
+            *from_fresh = 1;
+            return 0;
+        }
+    }
+    return PS5_MEM_BAD_REQUEST;
+}
+
 // partial_only (MKW_FAULT_RUN): from a slab already held, or PS5_MEM_BAD_REQUEST (nothing allocated)
 static int slab_alloc_run(int n, int64_t *phys, int partial_only) {
     if (!__atomic_load_n(&slab_on, __ATOMIC_ACQUIRE) || n <= 0 || n > (int)PS5_SLAB_UNITS)
@@ -877,25 +973,44 @@ bool ps5_mem_commit_run_on(void) { return __atomic_load_n(&cr_on, __ATOMIC_ACQUI
 #define PS5_SLAB_RUN_FREE 256   // units free in partial slabs (16 MiB) from which runs are declined (host tests: fewer)
 #endif
 static volatile int cr_partial;
-static uint64_t cr_st[5];   // since ps5_mem_commit_run_stats: runs, units, declined, from a partial slab, failed
+static volatile int cr_split;
+static uint64_t cr_st[5];         // since ps5_mem_commit_run_stats: runs, units, declined, from a partial slab, failed
+static uint64_t cr_split_st[3];   // since ps5_mem_commit_run_split_stats: splits, partial sub-runs, fresh-slab fallbacks
 int ps5_mem_commit_run_partial(int on) {
     __atomic_store_n(&cr_partial, on ? 1 : 0, __ATOMIC_RELEASE);
     return 0;
 }
+int ps5_mem_commit_run_split_mode(int on) {
+    __atomic_store_n(&cr_split, on ? 1 : 0, __ATOMIC_RELEASE);
+    return 0;
+}
+bool ps5_mem_commit_run_split_on(void) { return __atomic_load_n(&cr_split, __ATOMIC_ACQUIRE) != 0; }
 void ps5_mem_commit_run_stats(uint64_t out[5]) {
     for (int i = 0; i < 5; i++) out[i] = __atomic_exchange_n(&cr_st[i], 0, __ATOMIC_RELAXED);
 }
+void ps5_mem_commit_run_split_stats(uint64_t out[3]) {
+    for (int i = 0; i < 3; i++) out[i] = __atomic_exchange_n(&cr_split_st[i], 0, __ATOMIC_RELAXED);
+}
 
-int ps5_mem_commit_run(Ps5MemBlock *const *blocks, int n) {
+int ps5_mem_commit_run_part(Ps5MemBlock *const *blocks, int n, int *committed) {
+    if (committed) *committed = 0;
     // When MKW_ZERO_POOL is on, let single-unit commits consume pre-zeroed pooled units instead of bypassing them.
     // When MKW_GUEST_SLAB is on, cap runs to a single slab and decline multi-unit runs once >=16 MiB (256 units) sits free inside
     // partial slabs so single-unit commits refill those slots before allocating fresh OS slabs (ko-sw12: 517 MiB).
     int son = __atomic_load_n(&slab_on, __ATOMIC_ACQUIRE);
+    int split_on = committed && __atomic_load_n(&cr_split, __ATOMIC_ACQUIRE);
     if (n <= 0 || n > 32 || !ps5_mem_commit_run_on() || __atomic_load_n(&zp_on, __ATOMIC_ACQUIRE))
         return PS5_MEM_BAD_REQUEST;
     int partial_only = 0;
     if (son && n > 1 && (n > (int)PS5_SLAB_UNITS || __atomic_load_n(&slab_st_free_units, __ATOMIC_RELAXED) >= PS5_SLAB_RUN_FREE)) {
-        if (n > (int)PS5_SLAB_UNITS || !__atomic_load_n(&cr_partial, __ATOMIC_ACQUIRE)) {
+        if (n > (int)PS5_SLAB_UNITS) {
+            if (!split_on) {
+                __atomic_add_fetch(&cr_st[2], 1, __ATOMIC_RELAXED);
+                return PS5_MEM_BAD_REQUEST;
+            }
+            n = (int)PS5_SLAB_UNITS;
+        }
+        if (!__atomic_load_n(&cr_partial, __ATOMIC_ACQUIRE) && !split_on) {
             __atomic_add_fetch(&cr_st[2], 1, __ATOMIC_RELAXED);
             return PS5_MEM_BAD_REQUEST;
         }
@@ -906,17 +1021,30 @@ int ps5_mem_commit_run(Ps5MemBlock *const *blocks, int n) {
         if (!blocks[i]->reserved || blocks[i]->committed || blocks[i]->allocated || blocks[i]->relocated ||
             blocks[i]->address != base + (uintptr_t)i * PS5_MEM_UNIT)
             return PS5_MEM_BAD_REQUEST;
-    size_t bytes = (size_t)n * PS5_MEM_UNIT;
     int64_t phys = 0;
+    int from_partial = partial_only, from_fresh = 0, did_split = 0;
     uint64_t c0 = plat_now_ns();
     int rc = slab_alloc_run(n, &phys, partial_only);
+    if (rc == PS5_MEM_BAD_REQUEST && partial_only && split_on && n >= 2) {
+        int got_n = 0;
+        rc = slab_alloc_run_best(n, &got_n, &phys, &from_fresh);
+        if (!rc) {
+            did_split = got_n < n;
+            n = got_n;
+            from_partial = !from_fresh;
+        }
+    }
     uint64_t a1 = plat_now_ns();
     COMMIT_ADD(PS5_COMMIT_ALLOC, a1 - c0);
     if (rc) {
         __atomic_add_fetch(&cr_st[rc == PS5_MEM_BAD_REQUEST ? 2 : 4], 1, __ATOMIC_RELAXED);
         return rc;
     }
-    if (partial_only) __atomic_add_fetch(&cr_st[3], 1, __ATOMIC_RELAXED);
+    if (from_partial) __atomic_add_fetch(&cr_st[3], 1, __ATOMIC_RELAXED);
+    if (did_split) __atomic_add_fetch(&cr_split_st[0], 1, __ATOMIC_RELAXED);
+    if (split_on && partial_only && !from_fresh && did_split) __atomic_add_fetch(&cr_split_st[1], 1, __ATOMIC_RELAXED);
+    if (from_fresh) __atomic_add_fetch(&cr_split_st[2], 1, __ATOMIC_RELAXED);
+    size_t bytes = (size_t)n * PS5_MEM_UNIT;
     // Zero through one temporary map outside fw_spin so concurrent faults do not serialize behind the fill window.
     void *priv = NULL;
     rc = sceKernelMapDirectMemory(&priv, bytes, cpu_rw, 0, phys, PS5_MEM_UNIT);
@@ -961,7 +1089,12 @@ int ps5_mem_commit_run(Ps5MemBlock *const *blocks, int n) {
     COMMIT_ADD(PS5_COMMIT_FRESH_N, (uint64_t)n);
     __atomic_add_fetch(&cr_st[0], 1, __ATOMIC_RELAXED);
     __atomic_add_fetch(&cr_st[1], (uint64_t)n, __ATOMIC_RELAXED);
+    if (committed) *committed = n;
     return 0;
+}
+
+int ps5_mem_commit_run(Ps5MemBlock *const *blocks, int n) {
+    return ps5_mem_commit_run_part(blocks, n, NULL);
 }
 
 // ---- MKW_ZERO_POOL (default 0; ps5_mem_zero_pool): direct-memory units kept zeroed ahead of the commits

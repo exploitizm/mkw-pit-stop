@@ -360,6 +360,8 @@ int plat_mem_fault_run_mode(int on);      // MKW_FAULT_RUN: write faults' fresh 
 // Since the last call: walks seen, runs committed, their units, runs too short, runs failed; then
 // ps5_mem_commit_run's runs, units, declined, from a partial slab, failed (every caller). Zeros elsewhere.
 void plat_mem_fault_run_stats(uint64_t out[10]);
+int plat_mem_commit_split_mode(int on);   // MKW_COMMIT_SPLIT: split declined partial-slab runs / fresh-slab fallback (PS5; -1 elsewhere)
+void plat_mem_commit_split_stats(uint64_t out[3]);   // splits, partial sub-runs, fresh-slab fallbacks since last call
 int plat_mem_map_probe(char *out, size_t cap);          // MKW_MAP_PROBE (PS5; nothing elsewhere)
 // since the last call: taken zeroed, taken not yet zeroed, missed, recycled, zeroed; units ready now (0s elsewhere)
 void plat_mem_zero_pool_stats(uint64_t out[7]);

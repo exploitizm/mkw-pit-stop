@@ -258,7 +258,7 @@ uint64_t vk_texture_rt_recycle_drain(void);      // MKW_RT_RECYCLE: all kept ren
 uint64_t vk_texture_rt_recycle_sweep_idle(void); // MKW_RT_RECYCLE: idle kept render targets go (governor soft pass)
 void vk_texture_resolve_stats(uint64_t *n, uint64_t *ns, uint64_t *made, uint64_t *made_ns);   // tex_lock held
 int vk_texture_precheck_make(const uint32_t *ids, int n, uint32_t ep, uint64_t *ns);   // MKW_PRECHECK_MAKE, tex_lock held
-int vk_texture_precheck_par(const uint32_t *ids, int n, uint32_t ep);   // MKW_PRECHECK_PAR, tex_lock held: slots checked
+int vk_texture_precheck_par(const uint32_t *ids, int n, uint32_t ep, int rearm_unlock, uint64_t *rearm_ns);   // MKW_PRECHECK_PAR (+ MKW_PRECHECK_REARM_UNLOCK), tex_lock held
 uint64_t vk_texture_trim_released(uint64_t keep_bytes); // shed released-texture cache down to keep_bytes
 void vk_texture_release(const tex_t *t);   // TextureFinalize: the image stays for slots that still name its storage
 void vk_read_texels(const tex_t *t, const view_t *v, const NVNcopyRegion *r, uint8_t *dst, uint64_t row, uint64_t img);

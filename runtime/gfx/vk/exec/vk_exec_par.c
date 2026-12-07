@@ -260,13 +260,19 @@ static void precheck(void) {
     P.pre_texlock_ns += hold_t0 - tl0;
     uint64_t tl_wait_ns = hold_t0 - tl0;
     // MKW_PRECHECK_PAR (default 0, 1 in the PS5 profile: cfg.c has the A/B; "ab"): the clean checks first, in
-    // parallel (vk_tex_slots.c)
-    static int par_k = -1;
+    // parallel (vk_tex_slots.c). MKW_PRECHECK_REARM_UNLOCK (default 0, on in the PS5 profile, cfg.c; "ab"): dirty spans (peek == -2) are queried
+    // and re-armed outside tex_lock before the serial loop so chunk/game threads never stall on tex_lock behind
+    // 1-8 MiB sceKernelMprotect syscalls.
+    static int par_k = -1, rearm_k = -1;
     if (par_k < 0) par_k = rt_knob("PRECHECK_PAR", "0");
-    if (RT_KNOB_ON(par_k)) {
+    if (rearm_k < 0) rearm_k = rt_knob("PRECHECK_REARM_UNLOCK", "0");
+    uint64_t rearm_ns = 0;
+    int rearm_on = RT_KNOB_ON(rearm_k);
+    if (RT_KNOB_ON(par_k) || rearm_on) {
         uint64_t p0 = kern_now_ns();
-        P.n_pre_par += (uint64_t)vk_texture_precheck_par(P.tids + P.pre_from, P.ntid - P.pre_from, ep);
+        P.n_pre_par += (uint64_t)vk_texture_precheck_par(P.tids + P.pre_from, P.ntid - P.pre_from, ep, rearm_on, &rearm_ns);
         par_ns = kern_now_ns() - p0;
+        if (rearm_ns) hold_t0 = kern_now_ns();   // (tex_lock was released and re-acquired)
     }
     int n_handed = 0;
     if (ytime && kern_now_ns() - hold_t0 > 1000000ull) {   // (no ASTC batch open yet: nothing to flush)
@@ -339,11 +345,11 @@ static void precheck(void) {
         if (__atomic_add_fetch(&logged, 1, __ATOMIC_RELAXED) <= 200)
             rt_log("perf: slow precheck %.1f ms: %d slots, uploads %llu in %.1f ms, snapshot answers %.1f ms, texture lock "
                    "%.1f ms; slots resolved again %llu in %.1f ms (new entries %llu in %.1f ms); parallel clean checks "
-                   "%.1f ms; slowest slot check %d %.1f ms; yields %d (handed over %d); made on the pool %d in %.1f ms%s",
+                   "%.1f ms (rearm unlocked %.1f ms); slowest slot check %d %.1f ms; yields %d (handed over %d); made on the pool %d in %.1f ms%s",
                    pre_dt / 1e6,
                    P.ntid - pre_from0, (unsigned long long)(vk_pc_up_n - u0), (vk_pc_up_ns - un0) / 1e6,
                    (vk_pc_snap_ns - s0) / 1e6, (double)tl_wait_ns / 1e6, (unsigned long long)rn, rns / 1e6,
-                   (unsigned long long)cn, cns / 1e6, par_ns / 1e6, slow_id, slow_ns / 1e6, n_yield, n_handed,
+                   (unsigned long long)cn, cns / 1e6, par_ns / 1e6, rearm_ns / 1e6, slow_id, slow_ns / 1e6, n_yield, n_handed,
                    n_made, make_ns / 1e6, ytime ? " (MKW_PRECHECK_YIELD_TIME)" : "");
     } else if (rt_trace & RT_TRACE_PERF) {
         uint64_t a_, b_, c_, d_;
