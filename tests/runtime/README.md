@@ -47,3 +47,5 @@ C sources the tests here build with the compiler at hand and run:
 | `t_power.c` | `test_power.py` | Xbox batteries on xone: `linux_power.c` against a fake sysfs tree; prints found, state, percent and coarse |
 | `t_texheap_hooks.c` | `test_texheap_hooks.py` | Event-driven texture-heap hooks (`texheap_hooks.c`): unit tests + pthread stress under ASan/UBSan; prints ok or the failed check |
 | `t_sparse_defer.c` | `test_sparse_defer.py` | The deferred-unbind model: scenarios and a random run (threaded with `-DTHREADS`); prints ok or the failed check |
+
+| `test_input_script.py` | Time trials choose 1.9.0 course layouts before the time-trial menu |
