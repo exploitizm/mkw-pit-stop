@@ -12,3 +12,5 @@ Window aspect, FOV and the UI fitting of ultrawide and tall windows.
 | `test_hud.py` | The HUD and the menus' chrome at the screen edges (`MKW_HUD_POSITION=edges`): the run-time layout signature against `recomp/hud_layouts.py`, anchors scoped by layout and depth, rest zones, bands and their children, the cup select's band as one group, the minimaps and their icons, split screens, unknown layouts and other classes left alone, the default 16:9 |
 | `test_hud_layouts.py` | The reviewed layout classes (`recomp/hud-classes-180.tsv`): every 1.8.0 layout classified once, split roots in `split`, anchors only in `hud` and `menu` layouts, code-read panes and capture masks never anchored, colliding signatures share a class, the generated header lists every layout once |
 | `test_ui_capture.py` | Actual draw hook, full-canvas backdrops, character/kart masks, cup backdrop, ordinary controls and movies |
+
+| `test_patches_slots.py` | No two runtime host trampolines share a patch-page slot |
