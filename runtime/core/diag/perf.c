@@ -675,6 +675,19 @@ static void commit_split_placement(void) {
     if (on != applied && mode) plat_mem_commit_split_mode(on), applied = on;
 }
 
+// MKW_BACK_HOLD_ORDER (default 0; "ab"): hold write-watch before backing loop in plat_mem_back_hold_as so armed
+// discarded units batch-commit in 32-unit runs without mprotect(READ)->mprotect(RW) ping-pong (T-019).
+static void back_hold_order_placement(void) {
+    static int mode = -1, applied = -1;
+    if (mode < 0) {
+        mode = rt_knob("BACK_HOLD_ORDER", "0");
+        if (mode && plat_mem_back_hold_order_mode(0) < 0) mode = 0, applied = 0;
+        else if (mode) rt_log("mem: write-watch held before backing in plat_mem_back_hold_as%s (MKW_BACK_HOLD_ORDER)", mode == 2 ? " in the B blocks" : "");
+    }
+    int on = RT_KNOB_ON(mode);
+    if (on != applied && mode) plat_mem_back_hold_order_mode(on), applied = on;
+}
+
 // MKW_UNPACK_YIELD (default 0, on in the PS5 profile, cfg.c; "ab"): the unpack-ahead helpers take a decompression
 // context with a try, never the faults' own, before the unit's lock, and leave a locked unit to its holder
 // (ps5_guest_memory.c up_main).
@@ -766,6 +779,7 @@ void perf_present(uint64_t frame) {
     commit_run_placement();
     fault_run_placement(frame);
     commit_split_placement();
+    back_hold_order_placement();
     unpack_yield_placement();
     unpack_par_placement(frame);
     if (__atomic_load_n(&overlay, __ATOMIC_RELAXED))   // the overlay's only cost while it is off: this branch

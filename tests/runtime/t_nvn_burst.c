@@ -61,9 +61,12 @@ int plat_mem_state(uint64_t a, uint64_t lim, uint64_t *end) {
 // ---- runtime stubs
 unsigned rt_trace = RT_TRACE_PERF;
 static const char *mode_slice = "0";
+static const char *mode_copy_fast = NULL;
 static int ab_now;
-int rt_knob(const char *name, const char *def) {   // mode_slice NULL: the variable unset, the code's default
-    const char *m = !strcmp(name, "NVN_SWEEP_SLICE") ? (mode_slice ? mode_slice : def) : "1";   // copy marks, pin sweep: on
+int rt_knob(const char *name, const char *def) {   // mode_* NULL: the variable unset, the code's default
+    const char *m = !strcmp(name, "NVN_SWEEP_SLICE") ? (mode_slice ? mode_slice : def)
+                    : !strcmp(name, "NVN_COPY_FAST") ? (mode_copy_fast ? mode_copy_fast : def)
+                                                     : "1";   // copy marks, pin sweep: on
     return !strcmp(m, "ab") ? 2 : strcmp(m, "0") != 0;
 }
 int rt_ab(void) { return ab_now; }
@@ -212,10 +215,8 @@ static void test_pin_sweep_concurrent(const char *slice) {
     stop = 1;
     pthread_join(t, NULL);
     assert(!pin_hold);
-    cl_lock(0);   // what waited for the pin sweep goes at the next zombie sweep
-    zombie_sweep(replayed_now);
-    uint32_t left = nzombies;
-    cl_unlock(0);
+    zombie_sweep_all(replayed_now, 1);   // what waited for the pin sweep goes at the next zombie sweep
+    uint32_t left = __atomic_load_n(&nzombies, __ATOMIC_RELAXED);
     assert(left == 0);
     printf("pin sweep %s: %d sweeps beside a recorder\n", slice, sweeps);
 }
@@ -243,6 +244,64 @@ static void test_lock_wait(void) {
     assert(lg[PERF_LG_NVN_LOCKW] == w1);
 }
 
+static void test_copy_fast(void) {
+    // Default off when unset.
+    k_copy_fast = -1;
+    mode_copy_fast = NULL;
+    assert(!copy_fast_on());
+
+    // Enable MKW_NVN_COPY_FAST=1.
+    k_copy_fast = -1;
+    mode_copy_fast = "1";
+    assert(copy_fast_on());
+
+    // 1. AddCommandMemory with empty cmd_pages takes 0 locks: prove it does not block while copy_lock is held exclusively.
+    assert(__atomic_load_n(&cmd_pages_n, __ATOMIC_ACQUIRE) == 0);
+    cmd_t o = {0};
+    pool_t pool = {0};
+    static uint8_t cmd_buf[128 << 10];
+    pool.mem = cmd_buf;
+    call(nvnp_nvnCommandBufferInitialize, (uintptr_t)&o, 0, 0, 0);
+    cl_lock(0);
+    call(nvnp_nvnCommandBufferAddCommandMemory, (uintptr_t)&o, (uintptr_t)&pool, 0, sizeof cmd_buf);
+    cl_unlock(0);
+
+    // 2. With MKW_NVN_COPY_FAST=1, AddControlMemory, EndRecording and nvn_handle_live use per-shard locks and do NOT
+    //    take global copy_lock: prove all three succeed while global copy_lock is held exclusively!
+    uint8_t *ctl_a = ctl_mem + (512 << 10);
+    uint8_t *ctl_b = ctl_mem + (640 << 10);
+    cl_lock(0);
+    call(nvnp_nvnCommandBufferAddControlMemory, (uintptr_t)&o, (uintptr_t)ctl_a, 4096, 0);
+    call(nvnp_nvnCommandBufferBeginRecording, (uintptr_t)&o, 0, 0, 0);
+    cmd_rec(&o, OP_BARRIER, 16);
+    uint64_t h_a = call(nvnp_nvnCommandBufferEndRecording, (uintptr_t)&o, 0, 0, 0);
+    assert(live(h_a));
+    call(nvnp_nvnCommandBufferAddControlMemory, (uintptr_t)&o, (uintptr_t)ctl_b, 4096, 0);
+    assert(live(h_a));   // non-overlapping range left h_a live
+    // 3. Overlapping AddControlMemory retires h_a cleanly (and frees outside all locks) even while copy_lock is held.
+    call(nvnp_nvnCommandBufferAddControlMemory, (uintptr_t)&o, (uintptr_t)ctl_a, 4096, 0);
+    assert(!live(h_a));
+    cl_unlock(0);
+
+    // 4. Command-memory-only recording (no control memory): cmd_pages_n goes 0 -> 1 -> 0 and retires on AddCommandMemory.
+    call(nvnp_nvnCommandBufferFinalize, (uintptr_t)&o, 0, 0, 0);
+    call(nvnp_nvnCommandBufferInitialize, (uintptr_t)&o, 0, 0, 0);
+    call(nvnp_nvnCommandBufferAddCommandMemory, (uintptr_t)&o, (uintptr_t)&pool, 0, sizeof cmd_buf);
+    call(nvnp_nvnCommandBufferBeginRecording, (uintptr_t)&o, 0, 0, 0);
+    cmd_rec(&o, OP_BARRIER, 16);
+    o.ctl = NULL, o.ctl_size = 0;   // no control memory -> keyed in cmd_pages
+    uint64_t h_cmd = call(nvnp_nvnCommandBufferEndRecording, (uintptr_t)&o, 0, 0, 0);
+    assert(live(h_cmd) && __atomic_load_n(&cmd_pages_n, __ATOMIC_ACQUIRE) == 1);
+    call(nvnp_nvnCommandBufferAddCommandMemory, (uintptr_t)&o, (uintptr_t)&pool, 0, sizeof cmd_buf);
+    assert(!live(h_cmd) && __atomic_load_n(&cmd_pages_n, __ATOMIC_ACQUIRE) == 0);
+    call(nvnp_nvnCommandBufferFinalize, (uintptr_t)&o, 0, 0, 0);
+
+    // 5. Concurrent recorder + pin sweep with MKW_NVN_COPY_FAST=1 under ASan/UBSan.
+    k_slice = -1;
+    test_pin_sweep_concurrent("1");
+    printf("copy fast: empty cmd_pages lockless, shared-first release_copies, unlocked frees ok\n");
+}
+
 int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "pin")) {   // the negative control's run
         test_pin_sweep_concurrent("1");
@@ -264,6 +323,7 @@ int main(int argc, char **argv) {
     k_slice = -1;
     test_pin_sweep_concurrent("0");   // the whole sweep under copy_lock, the diagnosis mode
     test_lock_wait();
+    test_copy_fast();
     printf("ok\n");
     return 0;
 }

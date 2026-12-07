@@ -92,6 +92,24 @@ static int sweep_slice_on(void) {
     }
     return RT_KNOB_ON(k_slice);
 }
+// MKW_NVN_COPY_FAST (default 0; 0/1/ab): at rally ends the game records 1,500-2,700 command buffers in one frame across
+// worker threads, hammering copy_lock exclusively in AddCommandMemory / AddControlMemory / EndRecording (110-135 ms
+// nvn_lockw in T-018/T-019). With this on:
+//  1. AddCommandMemory skips all locks when cmd_pages is empty (atomic cmd_pages_n).
+//  2. copy_pages/cmd_pages and copy_live/zombies use 16 independent per-shard locks (page_shards[16], live_shards[16])
+//     with no global copy_lock and no nested locks, letting worker threads record and retire copies in parallel.
+//  3. Released copies, empty buckets and swept zombies are freed outside all locks (free_batch).
+static int k_copy_fast = -1;   // read once (the tests reset it)
+static int copy_fast_on(void) {
+    if (k_copy_fast < 0) {
+        int k = rt_knob("NVN_COPY_FAST", "0");
+        rt_log("nvn: MKW_NVN_COPY_FAST %s", k == 2 ? "ab: in the B blocks only"
+                                            : k ? "on: 16-shard page/live locks, lockless empty cmd_pages, unlocked frees"
+                                                : "off: global copy_lock and in-lock frees");
+        __atomic_store_n(&k_copy_fast, k, __ATOMIC_RELEASE);
+    }
+    return RT_KNOB_ON(k_copy_fast);
+}
 static inline uint64_t lg_t0(void) { return (rt_trace & RT_TRACE_PERF) ? plat_now_ns() : 0; }
 static inline void lg_end(int kind, uint64_t t0) { if (t0) perf_ledger(kind, plat_now_ns() - t0); }
 
@@ -215,91 +233,167 @@ typedef struct { uint64_t magic, bytes, made_at, used_at, deferred; } copy_prefi
 _Static_assert(sizeof(copy_prefix) % 8 == 0, "records stay 8-byte aligned");
 typedef struct { uintptr_t lo, hi; uint8_t *copy; uint32_t token; } cmd_copy;   // token: its mark is in control memory
 typedef struct { cmd_copy *v; uint32_t n, cap; } copy_bucket;
-static PlatMutex copy_lock = PLAT_MUTEX_INIT;    // guards the two maps, the counters and every prefix
-static nvn_hmap copy_pages = {.klen = 8};
-// Copies recorded without control memory, by their command memory position instead (released when the game adds that
-// command memory again; their own index, so another buffer sharing that memory keeps its handles). 1.8.0 records a
-// command buffer each frame with no control memory, whose copies had no key and stayed live forever: 1-2 MiB a frame at
-// 3940x2216 on Windows (upstream adriadam10/mkw-recomp 57151073, MIT, #961 #967 #467). The copy marks below cannot
-// release them either (no control memory to write a mark into).
-static nvn_hmap cmd_pages = {.klen = 8};   // page -> copy_bucket
-static nvn_hmap copy_live = {.klen = 8};    // handle -> copy_prefix of a live copy
-static uint64_t ncopies, copy_bytes, copies_made, nsubmits;
-// Asynchronous replay: copies released by the game, and per-submission clones, that a queued submission still reads.
-// Freed once gfx_replayed_submits() reaches their used_at. Empty with synchronous replay.
-static copy_prefix **zombies;
-static uint32_t nzombies, cap_zombies;
+#define COPY_SHARDS 16
+typedef struct {
+    PlatMutex lock;
+    nvn_hmap copy_pages;
+    nvn_hmap cmd_pages;
+} page_shard_t;
 
-// copy_lock, with the wait in the ledger (nvn_lockw).
-static void cl_lock(int shared) {
-    if (shared ? plat_mutex_trylock_shared(&copy_lock) : plat_mutex_trylock(&copy_lock)) return;
+typedef struct {
+    PlatMutex lock;
+    nvn_hmap copy_live;
+    copy_prefix **zombies;
+    uint32_t nzombies, cap_zombies;
+} live_shard_t;
+
+static PlatMutex copy_lock = PLAT_MUTEX_INIT;   // global lock used when MKW_NVN_COPY_FAST is off (lock order: copy_lock -> shard)
+static page_shard_t page_shards[COPY_SHARDS] = {
+    [0 ... COPY_SHARDS - 1] = {.lock = PLAT_MUTEX_INIT, .copy_pages = {.klen = 8}, .cmd_pages = {.klen = 8}},
+};
+static live_shard_t live_shards[COPY_SHARDS] = {
+    [0 ... COPY_SHARDS - 1] = {.lock = PLAT_MUTEX_INIT, .copy_live = {.klen = 8}},
+};
+static uint32_t cmd_pages_n;   // total live buckets across page_shards[*].cmd_pages (atomic)
+static uint64_t ncopies, copy_bytes, copies_made, nsubmits;
+static uint32_t nzombies;      // total zombies across live_shards[*] (atomic)
+
+static inline uint32_t pg_shard_idx(uintptr_t pg) { return (uint32_t)((pg ^ (pg >> 4)) & (COPY_SHARDS - 1)); }
+static inline uint32_t live_shard_idx(uint64_t handle) {
+    return (uint32_t)(((handle >> 4) * 0x9E3779B97F4A7C15ull >> 60) & (COPY_SHARDS - 1));
+}
+
+// Mutex take/release with contention charged to nvn_lockw.
+static void mu_lock(PlatMutex *m, int shared) {
+    if (shared ? plat_mutex_trylock_shared(m) : plat_mutex_trylock(m)) return;
     uint64_t t0 = lg_t0();
-    if (shared) plat_mutex_lock_shared(&copy_lock);
-    else plat_mutex_lock(&copy_lock);
+    if (shared) plat_mutex_lock_shared(m);
+    else plat_mutex_lock(m);
     lg_end(PERF_LG_NVN_LOCKW, t0);
 }
-static void cl_unlock(int shared) {
-    if (shared) plat_mutex_unlock_shared(&copy_lock);
-    else plat_mutex_unlock(&copy_lock);
+static void mu_unlock(PlatMutex *m, int shared) {
+    if (shared) plat_mutex_unlock_shared(m);
+    else plat_mutex_unlock(m);
 }
-// MKW_NVN_SWEEP_SLICE: set while the pin sweep reads copies it listed without copy_lock (written under copy_lock, read
-// under it exclusively): nothing is freed meanwhile, released copies wait on the zombie list.
+static void cl_lock(int shared) { mu_lock(&copy_lock, shared); }
+static void cl_unlock(int shared) { mu_unlock(&copy_lock, shared); }
+// MKW_NVN_SWEEP_SLICE: set while the pin sweep reads copies it listed without locks: nothing is freed meanwhile,
+// released copies wait on their shard's zombie list.
 static int pin_hold;
 
-static void zombie_add(copy_prefix *pf) {   // copy_lock held
-    if (nzombies == cap_zombies) {
-        cap_zombies = cap_zombies ? cap_zombies * 2 : 64;
-        zombies = realloc(zombies, sizeof *zombies * cap_zombies);
-        if (!zombies) rt_fatal("nvn: out of memory (released recording copies)");
+static void zombie_add_shard(live_shard_t *ls, copy_prefix *pf) {   // ls->lock held exclusively
+    if (ls->nzombies == ls->cap_zombies) {
+        ls->cap_zombies = ls->cap_zombies ? ls->cap_zombies * 2 : 32;
+        ls->zombies = realloc(ls->zombies, sizeof *ls->zombies * ls->cap_zombies);
+        if (!ls->zombies) rt_fatal("nvn: out of memory (released recording copies)");
     }
-    zombies[nzombies++] = pf;
+    ls->zombies[ls->nzombies++] = pf;
+    __atomic_fetch_add(&nzombies, 1, __ATOMIC_RELAXED);
 }
 
-static void zombie_sweep(uint64_t replayed) {   // copy_lock held
+typedef struct {
+    void *buf[64];
+    void **more;
+    uint32_t n, cap;
+} free_batch;
+
+static void fb_push(free_batch *fb, void *p) {
+    if (!p) return;
+    if (!fb) { free(p); return; }
+    if (fb->n < 64) { fb->buf[fb->n++] = p; return; }
+    uint32_t mn = fb->n - 64;
+    if (mn == fb->cap) {
+        fb->cap = fb->cap ? fb->cap * 2 : 64;
+        fb->more = realloc(fb->more, fb->cap * sizeof *fb->more);
+        if (!fb->more) rt_fatal("nvn: out of memory (copy free batch)");
+    }
+    fb->more[mn] = p;
+    fb->n++;
+}
+
+static void fb_drain(free_batch *fb) {
+    uint32_t n0 = fb->n < 64 ? fb->n : 64;
+    for (uint32_t i = 0; i < n0; i++) free(fb->buf[i]);
+    for (uint32_t i = 64; i < fb->n; i++) free(fb->more[i - 64]);
+    free(fb->more);
+    fb->more = NULL;
+    fb->n = fb->cap = 0;
+}
+
+static void zombie_sweep_shard(live_shard_t *ls, uint64_t replayed, free_batch *fb) {   // ls->lock held exclusively
     if (__atomic_load_n(&pin_hold, __ATOMIC_ACQUIRE)) return;   // the pin sweep may be reading them
-    for (uint32_t i = 0; i < nzombies;) {
-        if (zombies[i]->used_at <= replayed) {
-            free(zombies[i]);
-            zombies[i] = zombies[--nzombies];
+    uint32_t swept = 0;
+    for (uint32_t i = 0; i < ls->nzombies;) {
+        if (ls->zombies[i]->used_at <= replayed) {
+            fb_push(fb, ls->zombies[i]);
+            ls->zombies[i] = ls->zombies[--ls->nzombies];
+            swept++;
         } else {
             i++;
         }
     }
+    if (swept) __atomic_fetch_sub(&nzombies, swept, __ATOMIC_RELAXED);
 }
 
-// A copy the game released: freed, or kept on the zombie list while a queued submission or the pin sweep reads it.
-static void copy_retire(copy_prefix *pf, uint64_t replayed) {   // copy_lock held exclusively
+static void zombie_sweep_all(uint64_t replayed, int fast) {
+    if (!__atomic_load_n(&nzombies, __ATOMIC_RELAXED) || __atomic_load_n(&pin_hold, __ATOMIC_ACQUIRE)) return;
+    free_batch fb = {0};
+    for (int h = 0; h < COPY_SHARDS; h++) {
+        live_shard_t *ls = &live_shards[h];
+        if (!fast) cl_lock(0);
+        mu_lock(&ls->lock, 0);
+        if (ls->nzombies) zombie_sweep_shard(ls, replayed, fast ? &fb : NULL);
+        mu_unlock(&ls->lock, 0);
+        if (!fast) cl_unlock(0);
+    }
+    if (fast) fb_drain(&fb);
+}
+
+// A copy the game released: freed, or kept on the shard's zombie list while a queued submission or the pin sweep reads it.
+static void copy_retire_shard(live_shard_t *ls, copy_prefix *pf, uint64_t replayed, free_batch *fb) {   // ls->lock held exclusively
     pf->magic = 0;
-    if (pf->used_at > replayed || __atomic_load_n(&pin_hold, __ATOMIC_ACQUIRE)) zombie_add(pf);
-    else free(pf);
+    if (pf->used_at > replayed || __atomic_load_n(&pin_hold, __ATOMIC_ACQUIRE)) zombie_add_shard(ls, pf);
+    else fb_push(fb, pf);
 }
 
-static copy_prefix *copy_find(uint64_t handle) {   // copy_lock held
-    return nvn_hm_get(&copy_live, &handle);
+static copy_prefix *copy_find_shard(live_shard_t *ls, uint64_t handle) {   // ls->lock held
+    return nvn_hm_get(&ls->copy_live, &handle);
 }
 
 int nvn_handle_live(uint64_t handle) {
-    cl_lock(1);
-    int live = copy_find(handle) != NULL;
-    cl_unlock(1);
+    int fast = copy_fast_on();
+    live_shard_t *ls = &live_shards[live_shard_idx(handle)];
+    if (!fast) cl_lock(1);
+    mu_lock(&ls->lock, 1);
+    int live = copy_find_shard(ls, handle) != NULL;
+    mu_unlock(&ls->lock, 1);
+    if (!fast) cl_unlock(1);
     return live;
 }
 
 uint64_t nvn_handle_bytes(uint64_t handle) {
-    cl_lock(1);
-    const copy_prefix *pf = copy_find(handle);
+    int fast = copy_fast_on();
+    live_shard_t *ls = &live_shards[live_shard_idx(handle)];
+    if (!fast) cl_lock(1);
+    mu_lock(&ls->lock, 1);
+    const copy_prefix *pf = copy_find_shard(ls, handle);
     uint64_t n = pf ? pf->bytes : 0;
-    cl_unlock(1);
+    mu_unlock(&ls->lock, 1);
+    if (!fast) cl_unlock(1);
     return n;
 }
 
 // Marks a live copy used by submission now; its size from OP_BEGIN to OP_END inclusive.
 static uint64_t copy_touch(uint64_t handle, uint64_t now, const char *what) {
-    cl_lock(1);
-    copy_prefix *pf = copy_find(handle);
+    int fast = copy_fast_on();
+    live_shard_t *ls = &live_shards[live_shard_idx(handle)];
+    if (!fast) cl_lock(1);
+    mu_lock(&ls->lock, 1);
+    copy_prefix *pf = copy_find_shard(ls, handle);
     uint64_t bytes = 0;
     if (pf) __atomic_store_n(&pf->used_at, now, __ATOMIC_RELAXED), bytes = pf->bytes;
-    cl_unlock(1);
+    mu_unlock(&ls->lock, 1);
+    if (!fast) cl_unlock(1);
     if (!pf) rt_fatal("nvn: %s: command handle %#llx is not a live recording (released or never recorded)", what,
                       (unsigned long long)handle);
     return bytes;
@@ -333,18 +427,34 @@ static uint8_t *flatten_recording(const uint8_t *p, size_t n) {
 // MKW_TRACE=perf (nvn_cmd_census): copies with neither control nor command memory to key them, never released
 static uint64_t n_noctl, noctl_bytes;
 
-static void copy_add(nvn_hmap *pages, uintptr_t lo, uintptr_t hi, uint8_t *copy, int token) {
+static void copy_add(int is_cmd, uintptr_t lo, uintptr_t hi, uint8_t *copy, int token) {
     copy_prefix *pf = (copy_prefix *)copy - 1;
     uint64_t handle = (uintptr_t)copy;
     uintptr_t page = lo >> COPY_PAGE_SHIFT;
-    cl_lock(0);
-    if (hi <= lo) n_noctl++, noctl_bytes += pf->bytes;
-    pf->made_at = nsubmits;
+    int fast = copy_fast_on();
+    if (hi <= lo) {
+        __atomic_fetch_add(&n_noctl, 1, __ATOMIC_RELAXED);
+        __atomic_fetch_add(&noctl_bytes, pf->bytes, __ATOMIC_RELAXED);
+    }
+    pf->made_at = __atomic_load_n(&nsubmits, __ATOMIC_RELAXED);
+    // Register in live_shard first (no nested locks) so handle is live before it appears in page_shard.
+    live_shard_t *ls = &live_shards[live_shard_idx(handle)];
+    if (!fast) cl_lock(0);
+    mu_lock(&ls->lock, 0);
+    nvn_hm_put(&ls->copy_live, &handle, pf);
+    mu_unlock(&ls->lock, 0);
+    if (!fast) cl_unlock(0);
+
+    page_shard_t *ps = &page_shards[pg_shard_idx(page)];
+    nvn_hmap *pages = is_cmd ? &ps->cmd_pages : &ps->copy_pages;
+    if (!fast) cl_lock(0);
+    mu_lock(&ps->lock, 0);
     copy_bucket *b = nvn_hm_get(pages, &page);
     if (!b) {
         b = calloc(1, sizeof *b);
         if (!b) rt_fatal("nvn: command copy index");
         nvn_hm_put(pages, &page, b);
+        if (is_cmd) __atomic_fetch_add(&cmd_pages_n, 1, __ATOMIC_RELEASE);
     }
     if (b->n == b->cap) {
         b->cap = b->cap ? b->cap * 2 : 8;
@@ -352,56 +462,96 @@ static void copy_add(nvn_hmap *pages, uintptr_t lo, uintptr_t hi, uint8_t *copy,
         if (!b->v) rt_fatal("nvn: command copy index");
     }
     b->v[b->n++] = (cmd_copy){lo, hi, copy, (uint32_t)token};
-    nvn_hm_put(&copy_live, &handle, pf);
-    ncopies++;
-    copy_bytes += pf->bytes;
-    if (++copies_made % 20000 == 0)
-        NVN_LOG("recording copies: %llu made, %llu live, %.1f MiB, submit %llu", (unsigned long long)copies_made,
-                (unsigned long long)ncopies, copy_bytes / 1048576.0, (unsigned long long)nsubmits);
-    cl_unlock(0);
+    mu_unlock(&ps->lock, 0);
+    if (!fast) cl_unlock(0);
+
+    uint64_t nc = __atomic_add_fetch(&ncopies, 1, __ATOMIC_RELAXED);
+    uint64_t cb = __atomic_add_fetch(&copy_bytes, pf->bytes, __ATOMIC_RELAXED);
+    uint64_t made = __atomic_add_fetch(&copies_made, 1, __ATOMIC_RELAXED);
+    if (made % 20000 == 0)
+        NVN_LOG("recording copies: %llu made, %llu live, %.1f MiB, submit %llu", (unsigned long long)made,
+                (unsigned long long)nc, cb / 1048576.0,
+                (unsigned long long)__atomic_load_n(&nsubmits, __ATOMIC_RELAXED));
 }
 
 // MKW_TRACE=perf (perf.c, every 1800 presents): what the recordings hold in the C heap, live copies and those made with
 // no memory to release them by (upstream 57151073's census, its Windows private-memory part left out)
 size_t nvn_cmd_census(char *out, size_t cap) {
-    cl_lock(0);
-    uint64_t n = ncopies, b = copy_bytes, made = copies_made, nn = n_noctl, nb = noctl_bytes;
-    uint32_t nz = nzombies;
-    cl_unlock(0);
+    uint64_t n = __atomic_load_n(&ncopies, __ATOMIC_RELAXED);
+    uint64_t b = __atomic_load_n(&copy_bytes, __ATOMIC_RELAXED);
+    uint64_t made = __atomic_load_n(&copies_made, __ATOMIC_RELAXED);
+    uint64_t nn = __atomic_load_n(&n_noctl, __ATOMIC_RELAXED);
+    uint64_t nb = __atomic_load_n(&noctl_bytes, __ATOMIC_RELAXED);
+    uint32_t nz = __atomic_load_n(&nzombies, __ATOMIC_RELAXED);
     int k = snprintf(out, cap, "recording copies %llu live %.1f MiB (%llu made), released and still read %u, made with no "
                      "memory to release them by %llu %.1f MiB", (unsigned long long)n, b / 1048576.0,
                      (unsigned long long)made, nz, (unsigned long long)nn, nb / 1048576.0);
     return k > 0 ? (size_t)k : 0;
 }
 
+static void retire_pf_list(copy_prefix *const *ret, uint32_t nret, uint64_t replayed, int fast, free_batch *fb) {
+    for (uint32_t i = 0; i < nret; i++) {
+        copy_prefix *pf = ret[i];
+        uint64_t handle = (uintptr_t)(pf + 1);
+        live_shard_t *ls = &live_shards[live_shard_idx(handle)];
+        if (!fast) cl_lock(0);
+        mu_lock(&ls->lock, 0);
+        nvn_hm_del(&ls->copy_live, &handle);
+        __atomic_fetch_sub(&ncopies, 1, __ATOMIC_RELAXED);
+        __atomic_fetch_sub(&copy_bytes, pf->bytes, __ATOMIC_RELAXED);
+        copy_retire_shard(ls, pf, replayed, fast ? fb : NULL);
+        if (ls->nzombies && (!fast || ls->nzombies >= 64)) zombie_sweep_shard(ls, replayed, fast ? fb : NULL);
+        mu_unlock(&ls->lock, 0);
+        if (!fast) cl_unlock(0);
+    }
+}
+
 // Adding control memory again retires every recording copy made in it (the driver's handle lived there); adding command
 // memory again, the copies of cmd_pages recorded in it.
-static void release_copies(nvn_hmap *pages, uintptr_t lo, uintptr_t hi) {
+static void release_copies(int is_cmd, uintptr_t lo, uintptr_t hi) {
     if (hi <= lo) return;
+    int fast = copy_fast_on();
+    if (is_cmd && fast && !__atomic_load_n(&cmd_pages_n, __ATOMIC_ACQUIRE)) return;
     uint64_t replayed = gfx_replayed_submits();
-    cl_lock(0);
-    if (nzombies) zombie_sweep(replayed);
+    free_batch fb = {0};
+    free_batch *fbp = fast ? &fb : NULL;
+    copy_prefix *ret_buf[64];
+    copy_prefix **ret = ret_buf;
+    uint32_t nret = 0, cret = 64;
     for (uintptr_t pg = lo >> COPY_PAGE_SHIFT; pg <= (hi - 1) >> COPY_PAGE_SHIFT; pg++) {
+        page_shard_t *ps = &page_shards[pg_shard_idx(pg)];
+        nvn_hmap *pages = is_cmd ? &ps->cmd_pages : &ps->copy_pages;
+        if (!fast) cl_lock(0);
+        mu_lock(&ps->lock, 0);
         copy_bucket *b = nvn_hm_get(pages, &pg);
-        if (!b) continue;
-        for (uint32_t i = 0; i < b->n;) {
-            cmd_copy *k = &b->v[i];
-            if (!(k->lo < hi && lo < k->hi)) { i++; continue; }
-            uint64_t handle = (uintptr_t)k->copy;
-            copy_prefix *pf = (copy_prefix *)k->copy - 1;
-            nvn_hm_del(&copy_live, &handle);
-            ncopies--;
-            copy_bytes -= pf->bytes;
-            copy_retire(pf, replayed);   // a queued submission or the pin sweep may still read it
-            b->v[i] = b->v[--b->n];
+        if (b) {
+            for (uint32_t i = 0; i < b->n;) {
+                cmd_copy *k = &b->v[i];
+                if (!(k->lo < hi && lo < k->hi)) { i++; continue; }
+                copy_prefix *pf = (copy_prefix *)k->copy - 1;
+                if (nret == cret) {
+                    cret *= 2;
+                    copy_prefix **nr = (ret == ret_buf) ? malloc(cret * sizeof *nr) : realloc(ret, cret * sizeof *nr);
+                    if (!nr) rt_fatal("nvn: out of memory (copy retire list)");
+                    if (ret == ret_buf) memcpy(nr, ret_buf, nret * sizeof *nr);
+                    ret = nr;
+                }
+                ret[nret++] = pf;
+                b->v[i] = b->v[--b->n];
+            }
+            if (!b->n) {
+                nvn_hm_del(pages, &pg);
+                if (is_cmd) __atomic_fetch_sub(&cmd_pages_n, 1, __ATOMIC_RELEASE);
+                fb_push(fbp, b->v);
+                fb_push(fbp, b);
+            }
         }
-        if (!b->n) {
-            nvn_hm_del(pages, &pg);
-            free(b->v);
-            free(b);
-        }
+        mu_unlock(&ps->lock, 0);
+        if (!fast) cl_unlock(0);
     }
-    cl_unlock(0);
+    retire_pf_list(ret, nret, replayed, fast, &fb);
+    if (ret != ret_buf) free(ret);
+    if (fast) fb_drain(&fb);
 }
 
 // Ported to this runtime by extoverflow/mkw-recomp 4f3dda83 (MIT), cherry-picked onto the fork's main 27/11/2026.
@@ -451,92 +601,112 @@ static int copy_mark_intact(const cmd_copy *k) {
     return v[0] == COPY_MARK_MAGIC && v[1] == (uint64_t)(uintptr_t)k->copy;
 }
 
-// The walk of copy_pages from slot *at, examining up to budget copies (UINT64_MAX: to the end); copies whose mark is
-// gone are released. Returns the copies examined; *at is the next slot, 0 once the table's end was reached. copy_lock
-// held exclusively. A slice that ends mid-table may miss an entry that a deletion moved below *at, or see one twice
-// after a resize: the next pass takes it (a copy whose mark is gone lives one pass longer at worst).
-static uint64_t mark_walk(uint32_t *at, uint64_t budget, uint64_t replayed, uint64_t *dropped, uint64_t *gone) {
+// Walks page_shards[*shard] from slot *at, examining up to budget copies (UINT64_MAX: all shards to the end);
+// copies whose mark is gone are released. Advances (*shard, *at); sets *shard = 0, *at = 0 once all shards finish.
+static uint64_t mark_walk(uint32_t *shard, uint32_t *at, uint64_t budget, uint64_t replayed, int fast,
+                          uint64_t *dropped, uint64_t *gone) {
     uint64_t seen = 0;
-    uint32_t s = *at < copy_pages.cap ? *at : 0;
-    mem_hold_layout();
-    uint64_t *empty = NULL;
-    uint32_t nempty = 0, cempty = 0;
-    for (; s < copy_pages.cap && seen < budget; s++) {
-        copy_bucket *b = copy_pages.vals[s];
-        if (!b) continue;
-        for (uint32_t i = 0; i < b->n;) {
-            cmd_copy *k = &b->v[i];
-            seen++;
-            if (!k->token || copy_mark_intact(k)) { i++; continue; }
-            uint64_t end;
-            if (plat_mem_state(k->lo & ~0xfffull, (k->lo & ~0xfffull) + 0x1000, &end) < PLAT_PROT_NONE) (*gone)++;
-            uint64_t handle = (uintptr_t)k->copy;
-            copy_prefix *pf = (copy_prefix *)k->copy - 1;
-            nvn_hm_del(&copy_live, &handle);
-            ncopies--;
-            copy_bytes -= pf->bytes;
-            copy_retire(pf, replayed);   // a queued submission or the pin sweep may still read it
-            b->v[i] = b->v[--b->n];
-            (*dropped)++;
-        }
-        if (!b->n) {   // deleted after the walk: deleting moves other entries
-            if (nempty == cempty) {
-                cempty = cempty ? cempty * 2 : 64;
-                empty = realloc(empty, cempty * sizeof *empty);
-                if (!empty) rt_fatal("nvn: out of memory (copy sweep)");
+    free_batch fb = {0};
+    free_batch *fbp = fast ? &fb : NULL;
+    copy_prefix *ret_buf[64];
+    copy_prefix **ret = ret_buf;
+    uint32_t nret = 0, cret = 64;
+    while (*shard < COPY_SHARDS && seen < budget) {
+        page_shard_t *ps = &page_shards[*shard];
+        nvn_hmap *cp = &ps->copy_pages;
+        if (!fast) cl_lock(0);
+        mu_lock(&ps->lock, 0);
+        uint32_t s = *at < cp->cap ? *at : 0;
+        mem_hold_layout();
+        uint64_t *empty = NULL;
+        uint32_t nempty = 0, cempty = 0;
+        for (; s < cp->cap && seen < budget; s++) {
+            copy_bucket *b = cp->vals[s];
+            if (!b) continue;
+            for (uint32_t i = 0; i < b->n;) {
+                cmd_copy *k = &b->v[i];
+                seen++;
+                if (!k->token || copy_mark_intact(k)) { i++; continue; }
+                uint64_t end;
+                if (plat_mem_state(k->lo & ~0xfffull, (k->lo & ~0xfffull) + 0x1000, &end) < PLAT_PROT_NONE) (*gone)++;
+                copy_prefix *pf = (copy_prefix *)k->copy - 1;
+                if (nret == cret) {
+                    cret *= 2;
+                    copy_prefix **nr = (ret == ret_buf) ? malloc(cret * sizeof *nr) : realloc(ret, cret * sizeof *nr);
+                    if (!nr) rt_fatal("nvn: out of memory (copy sweep retire)");
+                    if (ret == ret_buf) memcpy(nr, ret_buf, nret * sizeof *nr);
+                    ret = nr;
+                }
+                ret[nret++] = pf;
+                b->v[i] = b->v[--b->n];
+                (*dropped)++;
             }
-            memcpy(&empty[nempty++], copy_pages.keys + (size_t)s * copy_pages.klen, sizeof *empty);
+            if (!b->n) {   // deleted after the walk: deleting moves other entries
+                if (nempty == cempty) {
+                    cempty = cempty ? cempty * 2 : 64;
+                    empty = realloc(empty, cempty * sizeof *empty);
+                    if (!empty) rt_fatal("nvn: out of memory (copy sweep)");
+                }
+                memcpy(&empty[nempty++], cp->keys + (size_t)s * cp->klen, sizeof *empty);
+            }
         }
+        mem_release_layout();
+        for (uint32_t i = 0; i < nempty; i++) {
+            copy_bucket *b = nvn_hm_del(cp, &empty[i]);
+            if (b) fb_push(fbp, b->v), fb_push(fbp, b);
+        }
+        free(empty);
+        if (s < cp->cap) *at = s;
+        else *at = 0, (*shard)++;
+        mu_unlock(&ps->lock, 0);
+        if (!fast) cl_unlock(0);
     }
-    mem_release_layout();
-    for (uint32_t i = 0; i < nempty; i++) {
-        copy_bucket *b = nvn_hm_del(&copy_pages, &empty[i]);
-        if (b) free(b->v), free(b);
-    }
-    free(empty);
-    *at = s < copy_pages.cap ? s : 0;
+    if (*shard >= COPY_SHARDS) *shard = 0, *at = 0;
+    retire_pf_list(ret, nret, replayed, fast, &fb);
+    if (ret != ret_buf) free(ret);
+    if (fast) fb_drain(&fb);
     return seen;
 }
 
-static void mark_log(uint64_t dropped, uint64_t gone, double ms, const char *how) {   // copy_lock held
+static void mark_log(uint64_t dropped, uint64_t gone, double ms, const char *how) {
     copy_drop_mark += dropped, copy_drop_gone += gone;
     if (++copy_sweeps <= 8 || !(copy_sweeps & (copy_sweeps - 1)))
         rt_log("nvn: recording copy sweep %llu: %llu released (%llu in memory no longer committed), %llu live, %.1f MiB; "
                "%llu released by marks so far, %.2f ms%s", (unsigned long long)copy_sweeps, (unsigned long long)dropped,
-               (unsigned long long)gone, (unsigned long long)ncopies, copy_bytes / 1048576.0,
+               (unsigned long long)gone, (unsigned long long)__atomic_load_n(&ncopies, __ATOMIC_RELAXED),
+               __atomic_load_n(&copy_bytes, __ATOMIC_RELAXED) / 1048576.0,
                (unsigned long long)copy_drop_mark, ms, how);
 }
 
 static void copy_mark_sweep(void) {   // a whole pass, every COPY_SWEEP_SUBMITS (MKW_NVN_SWEEP_SLICE off)
     if (!copy_marks_on()) return;
+    int fast = copy_fast_on();
     uint64_t t0 = plat_now_ns(), replayed = gfx_replayed_submits(), dropped = 0, gone = 0;
-    uint32_t at = 0;
-    cl_lock(0);
-    if (nzombies) zombie_sweep(replayed);
-    mark_walk(&at, UINT64_MAX, replayed, &dropped, &gone);
+    uint32_t shard = 0, at = 0;
+    zombie_sweep_all(replayed, fast);
+    mark_walk(&shard, &at, UINT64_MAX, replayed, fast, &dropped, &gone);
     uint64_t t1 = plat_now_ns();
     mark_log(dropped, gone, (t1 - t0) / 1e6, "");
-    cl_unlock(0);
     if (rt_trace & RT_TRACE_PERF) perf_ledger(PERF_LG_NVN_MSWEEP, t1 - t0);
 }
 
 // MKW_NVN_SWEEP_SLICE: one slice per submit, sized so a pass takes about COPY_SWEEP_SUBMITS submits (the whole sweep's
-// rate), copy_lock held for the slice only (~1/600 of the 6-7.6 ms).
+// rate), locking only the slice's shard (~1/600 of the 6-7.6 ms).
 static void copy_mark_slice(void) {
     if (!copy_marks_on()) return;
-    static uint32_t at;
+    static uint32_t shard, at;
     static uint64_t pass_dropped, pass_gone, pass_ns;
+    int fast = copy_fast_on();
     uint64_t t0 = plat_now_ns(), replayed = gfx_replayed_submits(), dropped = 0, gone = 0;
-    cl_lock(0);
-    if (!at && nzombies) zombie_sweep(replayed);   // once a pass, as the whole sweep did
-    mark_walk(&at, ncopies / COPY_SWEEP_SUBMITS + 16, replayed, &dropped, &gone);
+    if (!shard && !at) zombie_sweep_all(replayed, fast);   // once a pass, as the whole sweep did
+    mark_walk(&shard, &at, __atomic_load_n(&ncopies, __ATOMIC_RELAXED) / COPY_SWEEP_SUBMITS + 16, replayed, fast,
+              &dropped, &gone);
     uint64_t t1 = plat_now_ns();
     pass_dropped += dropped, pass_gone += gone, pass_ns += t1 - t0;
-    if (!at) {
+    if (!shard && !at) {
         mark_log(pass_dropped, pass_gone, pass_ns / 1e6, " (in slices, MKW_NVN_SWEEP_SLICE)");
         pass_dropped = pass_gone = pass_ns = 0;
     }
-    cl_unlock(0);
     if (rt_trace & RT_TRACE_PERF) perf_ledger(PERF_LG_NVN_MSWEEP, t1 - t0);
 }
 
@@ -655,31 +825,41 @@ static void pin_sweep(void) {
     plat_mutex_unlock(&sweep_lock);
     uint64_t th = plat_now_ns();
     if (sweep_slice_on()) {
-        // MKW_NVN_SWEEP_SLICE: the copies listed under copy_lock, their records read without it. pin_hold, set before
-        // the lock goes, keeps every copy listed from being freed (copy_retire, zombie_sweep) until it is cleared.
-        cl_lock(1);
-        uint32_t nl = 0, cap = copy_live.n + nzombies;
-        copy_prefix **list = cap ? malloc(cap * sizeof *list) : NULL;
-        if (cap && !list) rt_fatal("nvn: out of memory (pin sweep list)");
-        for (uint32_t i = 0; i < copy_live.cap && nl < cap; i++)
-            if (copy_live.vals[i]) list[nl++] = copy_live.vals[i];
-        for (uint32_t i = 0; i < nzombies && nl < cap; i++) list[nl++] = zombies[i];
+        // MKW_NVN_SWEEP_SLICE: pin_hold is set before snapshotting each live_shard exclusively, so any concurrent
+        // retire on shard h either finishes before the snapshot or sees pin_hold == 1 and defers to zombies.
         __atomic_store_n(&pin_hold, 1, __ATOMIC_RELEASE);
-        cl_unlock(1);
+        uint32_t nl = 0, cap = 0;
+        copy_prefix **list = NULL;
+        for (int h = 0; h < COPY_SHARDS; h++) {
+            live_shard_t *ls = &live_shards[h];
+            mu_lock(&ls->lock, 0);
+            uint32_t need = nl + ls->copy_live.n + ls->nzombies;
+            if (need > cap) {
+                cap = need + 64;
+                list = realloc(list, cap * sizeof *list);
+                if (!list) rt_fatal("nvn: out of memory (pin sweep list)");
+            }
+            for (uint32_t i = 0; i < ls->copy_live.cap; i++)
+                if (ls->copy_live.vals[i]) list[nl++] = ls->copy_live.vals[i];
+            for (uint32_t i = 0; i < ls->nzombies; i++) list[nl++] = ls->zombies[i];
+            mu_unlock(&ls->lock, 0);
+        }
         if (rt_trace & RT_TRACE_PERF) perf_ledger(PERF_LG_NVN_PINHOLD, plat_now_ns() - th);
         for (uint32_t i = 0; i < nl; i++) pin_collect_ops(&refs, (const uint8_t *)(list[i] + 1), list[i]->bytes);
         free(list);
-        cl_lock(0);   // no reader left: released copies may go again (the next zombie_sweep frees them)
         __atomic_store_n(&pin_hold, 0, __ATOMIC_RELEASE);
-        cl_unlock(0);
     } else {
-        cl_lock(1);
-        for (uint32_t i = 0; i < copy_live.cap; i++) {
-            copy_prefix *pf = copy_live.vals[i];
-            if (pf) pin_collect_ops(&refs, (const uint8_t *)(pf + 1), pf->bytes);
+        for (int h = 0; h < COPY_SHARDS; h++) {
+            live_shard_t *ls = &live_shards[h];
+            mu_lock(&ls->lock, 1);
+            for (uint32_t i = 0; i < ls->copy_live.cap; i++) {
+                copy_prefix *pf = ls->copy_live.vals[i];
+                if (pf) pin_collect_ops(&refs, (const uint8_t *)(pf + 1), pf->bytes);
+            }
+            for (uint32_t i = 0; i < ls->nzombies; i++)
+                pin_collect_ops(&refs, (const uint8_t *)(ls->zombies[i] + 1), ls->zombies[i]->bytes);
+            mu_unlock(&ls->lock, 1);
         }
-        for (uint32_t i = 0; i < nzombies; i++) pin_collect_ops(&refs, (const uint8_t *)(zombies[i] + 1), zombies[i]->bytes);
-        cl_unlock(1);
         if (rt_trace & RT_TRACE_PERF) perf_ledger(PERF_LG_NVN_PINHOLD, plat_now_ns() - th);
     }
     uint64_t t1 = plat_now_ns();
@@ -802,7 +982,7 @@ NVN_API(nvnCommandBufferAddCommandMemory) {
     o->cmd_base = p && p->mem ? (uintptr_t)p->mem + (uintptr_t)arg_x(c, 2) : 0;   // 0: no address to key copies by
     o->game_size = arg_x(c, 3);
     uint64_t t0 = lg_t0();
-    if (o->cmd_base) release_copies(&cmd_pages, o->cmd_base, o->cmd_base + o->game_size);
+    if (o->cmd_base) release_copies(1, o->cmd_base, o->cmd_base + o->game_size);
     lg_end(PERF_LG_NVN_MEM, t0);
     o->cmd_used = 0;
     o->hw_used = 0;
@@ -814,7 +994,7 @@ NVN_API(nvnCommandBufferAddControlMemory) {
     void *m = arg_p(c, 1);
     size_t n = arg_x(c, 2);
     uint64_t t0 = lg_t0();
-    release_copies(&copy_pages, (uintptr_t)m, (uintptr_t)m + n);
+    release_copies(0, (uintptr_t)m, (uintptr_t)m + n);
     lg_end(PERF_LG_NVN_MEM, t0);
     o->ctl = m;
     o->ctl_size = n;
@@ -859,11 +1039,11 @@ NVN_API(nvnCommandBufferEndRecording) {
     int token = o->ctl && o->ctl_used + CTL_PER_RECORDING <= o->ctl_size && copy_marks_on();   // inside the game's memory only
     o->ctl_used += CTL_PER_RECORDING;
     if (token) copy_mark_write(lo, copy), copies_marked++;
-    nvn_hmap *pages = &copy_pages;
+    int is_cmd = 0;
     if (!o->ctl && o->cmd_base) {   // no control memory: keyed where the recording began in the command memory
-        lo = o->cmd_base + (o->hw_start < o->game_size ? o->hw_start : 0), hi = lo + 1, pages = &cmd_pages;
+        lo = o->cmd_base + (o->hw_start < o->game_size ? o->hw_start : 0), hi = lo + 1, is_cmd = 1;
     }
-    copy_add(pages, lo, hi, copy, token);
+    copy_add(is_cmd, lo, hi, copy, token);
     if (t0) {
         perf_ledger(PERF_LG_NVN_RECS, 1);
         perf_ledger(PERF_LG_NVN_KIB, ((copy_prefix *)copy - 1)->bytes);   // bytes, shown in KiB
@@ -1131,12 +1311,18 @@ void nvn_submit_prepare_async(const uint64_t *handles, uint64_t *out, int n) {
     uint64_t now = __atomic_add_fetch(&nsubmits, 1, __ATOMIC_RELAXED);
     copy_sweep_point(now);
     uint64_t replayed = gfx_replayed_submits();
-    cl_lock(0);
-    if (nzombies) zombie_sweep(replayed);
+    int fast = copy_fast_on();
+    free_batch fb = {0};
     for (int i = 0; i < n; i++) {
-        copy_prefix *pf = copy_find(handles[i]);
+        live_shard_t *ls = &live_shards[live_shard_idx(handles[i])];
+        if (!fast) cl_lock(0);
+        mu_lock(&ls->lock, 0);
+        if (ls->nzombies) zombie_sweep_shard(ls, replayed, fast ? &fb : NULL);
+        copy_prefix *pf = copy_find_shard(ls, handles[i]);
         if (!pf) {
-            cl_unlock(0);
+            mu_unlock(&ls->lock, 0);
+            if (!fast) cl_unlock(0);
+            if (fast) fb_drain(&fb);
             rt_fatal("nvn: QueueSubmitCommands: command handle %#llx is not a live recording (released or never recorded)",
                      (unsigned long long)handles[i]);
         }
@@ -1148,21 +1334,24 @@ void nvn_submit_prepare_async(const uint64_t *handles, uint64_t *out, int n) {
             memcpy(cl, pf, sz);
             cl->magic = 0;   // not a live handle: the game never sees it
             cl->used_at = now;
-            zombie_add(cl);
+            zombie_add_shard(ls, cl);
             out[i] = (uintptr_t)(cl + 1);
             __atomic_fetch_add(&n_clones, 1, __ATOMIC_RELAXED);
         } else {
             pf->used_at = now;
         }
+        mu_unlock(&ls->lock, 0);
+        if (!fast) cl_unlock(0);
     }
-    cl_unlock(0);
+    if (fast) fb_drain(&fb);
     for (int i = 0; i < n; i++) {
         int nd = resolve_deferred((const uint8_t *)(uintptr_t)out[i], 0);
         if (out[i] == handles[i]) ((copy_prefix *)(uintptr_t)out[i] - 1)->deferred = nd ? 2 : 1;
     }
     if (now % 7200 == 0)
         rt_log("nvn: asynchronous replay at submit %llu: %llu recording clones so far, %u copies waiting for the replay",
-               (unsigned long long)now, (unsigned long long)__atomic_load_n(&n_clones, __ATOMIC_RELAXED), nzombies);
+               (unsigned long long)now, (unsigned long long)__atomic_load_n(&n_clones, __ATOMIC_RELAXED),
+               __atomic_load_n(&nzombies, __ATOMIC_RELAXED));
 }
 
 uint64_t nvn_submit_count(void) { return __atomic_load_n(&nsubmits, __ATOMIC_RELAXED); }
@@ -1180,17 +1369,26 @@ uint64_t nvn_stream_handle(const uint8_t *ops, size_t n) {
     put_hdr(p, OP_BEGIN, 8);
     memcpy(p + 8, ops, n);
     put_hdr(p + 8 + n, OP_END, 8);
-    cl_lock(0);
-    *pf = (copy_prefix){0, n + 16, nsubmits, nsubmits + 1, 1};
-    zombie_add(pf);
-    cl_unlock(0);
+    int fast = copy_fast_on();
+    live_shard_t *ls = &live_shards[live_shard_idx((uintptr_t)p)];
+    if (!fast) cl_lock(0);
+    mu_lock(&ls->lock, 0);
+    uint64_t sub = __atomic_load_n(&nsubmits, __ATOMIC_RELAXED);
+    *pf = (copy_prefix){0, n + 16, sub, sub + 1, 1};
+    zombie_add_shard(ls, pf);
+    mu_unlock(&ls->lock, 0);
+    if (!fast) cl_unlock(0);
     return (uintptr_t)p;
 }
 
 uint64_t nvn_stream_kept_until(uint64_t handle) {   // (--probe-nvn)
-    cl_lock(1);
+    int fast = copy_fast_on();
+    live_shard_t *ls = &live_shards[live_shard_idx(handle)];
+    if (!fast) cl_lock(1);
+    mu_lock(&ls->lock, 1);
     uint64_t v = ((const copy_prefix *)(uintptr_t)handle - 1)->used_at;
-    cl_unlock(1);
+    mu_unlock(&ls->lock, 1);
+    if (!fast) cl_unlock(1);
     return v;
 }
 

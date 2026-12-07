@@ -265,6 +265,7 @@ static const CfgRow rows[] = {
     K("AUDIO_OFF"),
     K("AUDIO_PREFILL_MS"),
     K("AUDIO_SKEW"),
+    K("BACK_HOLD_ORDER"),
     K("BACKGROUND_WINDOW"),
     K("BIND_STATS"),
     K("BIND_XF"),
@@ -381,6 +382,7 @@ static const CfgRow rows[] = {
     K("MINIMAL_LAYOUT"),
     K("MIRROR_GAP"),
     K("NGX_LOG"),
+    K("NVN_COPY_FAST"),
     K("NVN_SWEEP_SLICE"),
     K("ODD_CHECK"),
     K("ODD_CHECK_WAR"),
@@ -935,6 +937,15 @@ static const struct { const char *key, *value; } PS5[] = {
     // back_fresh -26.8 %, precheck -0.052 ms/f, texlock -0.034 ms/f, prot_fault unchanged (+0.001 ms/f), largest_min 257 MiB.
     {"COMMIT_SPLIT", "1"},
     {"PRECHECK_REARM_UNLOCK", "1"},
+    // Hold write-watch before the backing loop in plat_mem_back_hold_as so armed discarded texheap units batch-commit
+    // in 32-unit runs with 0 prot_hold mprotects (ps5_guest_memory.c MKW_BACK_HOLD_ORDER), and shard the NVN recording
+    // copy index across 16 page/live locks with lockless empty cmd_pages and unlocked frees (nvn_api_cmd.c
+    // MKW_NVN_COPY_FAST). Console A/B (T-019, 07/12/2026, 2+ Knockout rallies, MKW_FIXED_RES=1, MKW_AB=6): avg frame
+    // time 18.50 -> 16.79 ms (-9.3 %, median 16.68 ms), frames >= 25 ms 915 -> 277 (-69.7 %), > 33.3 ms 131 -> 56
+    // (-57.3 %), back_fresh > 33.3 ms 18 -> 3 (-83.3 %), nvn_lockw > 33.3 ms 127 -> 0 (-100 %, rally-end 2,732-rec
+    // frames 130-189 ms -> 0.07-0.09 ms), 0 OOM reliefs.
+    {"BACK_HOLD_ORDER", "1"},
+    {"NVN_COPY_FAST", "1"},
     // The console's own controller: PlayStation icons rather than auto, which guesses from the pad's labels (Xbox when
     // it reports none), and the DualSense's vibration at 100 % (the table's 130 % suits PC pads; asked for by the user,
     // 24/11/2026). Both stay in Pit Stop > Controls.

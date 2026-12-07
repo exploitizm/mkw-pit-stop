@@ -733,6 +733,17 @@ void plat_mem_fault_run_stats(uint64_t out[10]) {
 int plat_mem_commit_split_mode(int on) { return ps5_mem_commit_run_split_mode(on); }
 void plat_mem_commit_split_stats(uint64_t out[3]) { ps5_mem_commit_run_split_stats(out); }
 
+// MKW_BACK_HOLD_ORDER (default 0; "ab"): in plat_mem_back_hold_as, run prot_watch_hold(addr, n) before the backing
+// loop rather than after it. Discarded texheap units (MKW_TEXHEAP_HOOKS) stay write-watch armed from vk_mem_cold_freeze:
+// running prot_watch_hold afterwards left PW_ARMED set during the loop, causing unit_fresh_batchable to reject all
+// 500-1,069 units (82 us/unit single commits instead of 12 us/unit 32-unit runs) and back_unit_locked to mprotect(READ)
+// each unit right before prot_watch_hold mprotect(RW)d it (14-19 ms prot_hold; T-019, ss-m1-20261207-151317).
+static volatile int bho_on;
+int plat_mem_back_hold_order_mode(int on) {
+    __atomic_store_n(&bho_on, on ? 1 : 0, __ATOMIC_RELEASE);
+    return 0;
+}
+
 // Commit a locked run u[0..n) via ps5_mem_commit_run (or split across partial slabs / fresh OS slab when
 // MKW_COMMIT_SPLIT is on) and update backing counters. Caller unlocks u[0..n).
 static bool commit_fresh_run_locked(Ps5MixedBlock *const *u, int n, RangeKind kind, int in_signal, int cause) {
@@ -1904,6 +1915,8 @@ int plat_mem_back_hold_as(uint64_t addr, size_t n, int cause) {
     if (n > UINT64_MAX - addr) return 0;
     void (*eh)(uint64_t, size_t) = __atomic_load_n(&g_early_hold_hook, __ATOMIC_ACQUIRE);
     if (eh) eh(addr, n);
+    int hold_first = __atomic_load_n(&bho_on, __ATOMIC_ACQUIRE);
+    if (hold_first) prot_watch_hold(addr, n);
     uint64_t end = addr + n;
     uint64_t at = addr & ~(uint64_t)(PS5_MEM_UNIT - 1);
     while (at < end) {
@@ -1945,7 +1958,10 @@ int plat_mem_back_hold_as(uint64_t addr, size_t n, int cause) {
             if (u->backing.reserved && u->live_pages && !u->backing.committed)
                 ok = back_unit_locked(u, r->kind, 0, cause);
             unit_unlock(u);
-            if (!ok) return 0;
+            if (!ok) {
+                if (hold_first) prot_watch_release(addr, n);
+                return 0;
+            }
             at += PS5_MEM_UNIT;
         } else {
             // Skip the entire unallocated 16 MiB chunk.
@@ -1953,7 +1969,7 @@ int plat_mem_back_hold_as(uint64_t addr, size_t n, int cause) {
             at = next_chunk < r->end ? next_chunk : r->end;
         }
     }
-    prot_watch_hold(addr, n);
+    if (!hold_first) prot_watch_hold(addr, n);
     return 1;
 }
 
