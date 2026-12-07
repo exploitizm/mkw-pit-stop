@@ -1172,6 +1172,88 @@ static void test_commit_split(uint64_t base) {
     puts("commit split: partial-slab runs split with 0 declines and 0 new slabs; checkerboard falls back to fresh slab");
 }
 
+// MKW_BACK_HOLD_ORDER: plat_mem_back_hold_as holds write-watch before its backing loop so armed discarded units
+// (e.g. MKW_TEXHEAP_HOOKS after vk_mem_cold_freeze + plat_mem_pack_range(discard=1) + thaw) batch-commit in runs
+// with 0 prot_hold mprotects, while unaligned boundary pages outside [addr, addr + n) keep their armed protection.
+static void test_back_hold_order(uint64_t base) {
+    assert(allocations == 0);
+    assert(!plat_mem_commit_run_mode(1));
+    uint64_t pages[64];
+    uint64_t st[10], costs0[PLAT_MEM_COST_N], costs1[PLAT_MEM_COST_N];
+    pack_lo = base, pack_hi = base + 4 * UNIT;
+    plat_mem_frozen_hook(pack_frozen);
+    plat_mem_frozen_ms_hook(pack_frozen_ms);
+
+    // Helper sequence: arm write-watch, freeze, discard via plat_mem_pack_range(discard=1), thaw -> unbacked + PW_ARMED.
+    assert(plat_mem_commit(base, 4 * UNIT));
+    assert(plat_mem_back_hold(base, 4 * UNIT));
+    plat_mem_back_release(base, 4 * UNIT);
+
+    // 1. With MKW_BACK_HOLD_ORDER=0: PW_ARMED blocks unit_fresh_batchable -> 0 commit runs, prot_hold > 0.
+    assert(prot_watch_written(base, 4 * UNIT, pages, 64, 1, NULL) != UINT64_MAX);
+    assert(plat_mem_protect(base, 4 * UNIT, PLAT_PROT_READ));
+    pack_since = ((uint32_t)plat_now_ms() - 10000) | 1;
+    PlatPackParams pp = {.target_bytes = 4 * UNIT, .cold_ms = 0, .discard = 1};
+    assert(plat_mem_pack_range(base, base + 4 * UNIT, &pp) == 4 * UNIT);
+    assert(plat_mem_protect(base, 4 * UNIT, PLAT_PROT_RW));
+    assert(prot_watch_is_armed(base) && prot_watch_is_armed(base + 3 * UNIT));
+    assert(!plat_mem_back_hold_order_mode(0));
+    plat_mem_fault_run_stats(st);
+    plat_mem_cost_ns(costs0);
+    assert(plat_mem_back_hold(base, 4 * UNIT));
+    plat_mem_fault_run_stats(st);
+    plat_mem_cost_ns(costs1);
+    assert(st[5] == 0);   // 0 commit runs (all 4 fell back to single-unit commits)
+    assert(costs1[PLAT_MEM_COST_PROT_HOLD] > costs0[PLAT_MEM_COST_PROT_HOLD]);
+    plat_mem_back_release(base, 4 * UNIT);
+
+    // 2. Re-arm, freeze, discard, thaw, then enable MKW_BACK_HOLD_ORDER=1: 1 commit run of 4 units, 0 prot_hold.
+    assert(prot_watch_written(base, 4 * UNIT, pages, 64, 1, NULL) != UINT64_MAX);
+    assert(plat_mem_protect(base, 4 * UNIT, PLAT_PROT_READ));
+    pack_since = ((uint32_t)plat_now_ms() - 10000) | 1;
+    assert(plat_mem_pack_range(base, base + 4 * UNIT, &pp) == 4 * UNIT);
+    assert(plat_mem_protect(base, 4 * UNIT, PLAT_PROT_RW));
+    assert(prot_watch_is_armed(base) && prot_watch_is_armed(base + 3 * UNIT));
+    assert(!plat_mem_back_hold_order_mode(1));
+    plat_mem_fault_run_stats(st);
+    plat_mem_cost_ns(costs0);
+    assert(plat_mem_back_hold(base, 4 * UNIT));
+    plat_mem_fault_run_stats(st);
+    plat_mem_cost_ns(costs1);
+    assert(st[5] == 1 && st[6] == 4);   // 1 batched commit run of all 4 units
+    assert(costs1[PLAT_MEM_COST_PROT_HOLD] == costs0[PLAT_MEM_COST_PROT_HOLD]);
+    assert(!prot_watch_is_armed(base) && !prot_watch_is_armed(base + 3 * UNIT));
+    for (int u = 0; u < 4; u++) {
+        volatile uint8_t *q = (volatile uint8_t *)(uintptr_t)(base + (uint64_t)u * UNIT);
+        assert(q[0] == 0 && q[UNIT - 1] == 0);
+        q[0] = (uint8_t)(0x90 + u);
+        assert(q[0] == (uint8_t)(0x90 + u));
+    }
+    plat_mem_back_release(base, 4 * UNIT);
+
+    // 3. Unaligned boundary: holding [base + 16 KiB, base + 2*UNIT) must leave outer [base, base + 16 KiB) armed.
+    assert(prot_watch_written(base, 4 * UNIT, pages, 64, 1, NULL) != UINT64_MAX);
+    assert(plat_mem_protect(base, 4 * UNIT, PLAT_PROT_READ));
+    pack_since = ((uint32_t)plat_now_ms() - 10000) | 1;
+    assert(plat_mem_pack_range(base, base + 4 * UNIT, &pp) == 4 * UNIT);
+    assert(plat_mem_protect(base, 4 * UNIT, PLAT_PROT_RW));
+    assert(plat_mem_back_hold(base + PS5_KERNEL_PAGE_SIZE, 2 * UNIT - PS5_KERNEL_PAGE_SIZE));
+    assert(prot_watch_is_armed(base));                          // outer 16 KiB page stays armed
+    assert(!prot_watch_is_armed(base + PS5_KERNEL_PAGE_SIZE));  // inner pages unarmed and writable
+    assert(!prot_watch_is_armed(base + UNIT));
+    *(volatile uint8_t *)(uintptr_t)(base + PS5_KERNEL_PAGE_SIZE) = 0x55;
+    *(volatile uint8_t *)(uintptr_t)(base + UNIT) = 0x66;
+    assert(*(volatile uint8_t *)(uintptr_t)(base + PS5_KERNEL_PAGE_SIZE) == 0x55);
+    assert(*(volatile uint8_t *)(uintptr_t)(base + UNIT) == 0x66);
+    plat_mem_back_release(base + PS5_KERNEL_PAGE_SIZE, 2 * UNIT - PS5_KERNEL_PAGE_SIZE);
+
+    pack_lo = pack_hi = 0;
+    assert(plat_mem_decommit(base, 4 * UNIT));
+    assert(!plat_mem_back_hold_order_mode(0) && !plat_mem_commit_run_mode(0));
+    assert(allocations == 0);
+    puts("back hold order: armed discarded units batch-commit with 0 prot_hold; outer boundary page stays armed");
+}
+
 static void test_memory(void) {
     uint64_t boundary = sample + UNIT, tail = boundary - PAGE;
     uint64_t alias_end = RT_ALIAS_BASE + RT_ALIAS_SIZE;
@@ -1359,6 +1441,7 @@ static void test_memory(void) {
     test_pack_watch(RT_ALIAS_BASE + 24 * UNIT);
     test_cold_census(RT_ALIAS_BASE + 32 * UNIT);
     test_prot_watch_subpage(RT_ALIAS_BASE + 48 * UNIT);
+    test_back_hold_order(RT_ALIAS_BASE + 176 * UNIT);
     test_zero_pool(RT_ALIAS_BASE + 52 * UNIT);
     test_decommit_run(RT_ALIAS_BASE + 56 * UNIT);
     test_fill_window(RT_ALIAS_BASE + 64 * UNIT);
