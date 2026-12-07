@@ -381,6 +381,7 @@ static const CfgRow rows[] = {
     K("MINIMAL_LAYOUT"),
     K("MIRROR_GAP"),
     K("NGX_LOG"),
+    K("NVN_SWEEP_SLICE"),
     K("ODD_CHECK"),
     K("ODD_CHECK_WAR"),
     K("ONE_PER_CORE"),

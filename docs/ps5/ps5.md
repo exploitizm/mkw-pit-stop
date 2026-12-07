@@ -389,6 +389,19 @@ those of the threads holding a virtual core; every 600 frames the log lists the 
 (`prof: ... by last lifted function`, `by call site`). A short function is also credited with its caller's code after
 it returns, until the next call. It costs a call per guest call while on.
 
+A host call counts for the lifted function that made it, so the NVN calls of the game's recording threads show up as
+game code: decomp trial 10 found that 95 % of the race's unexplained 1 % low frames (one every 150 frames, T-013) were
+`main+0x70a30`, agl::lyr's end of a recording (EndRecording, Finalize, FlushMappedRange), stuck on `copy_lock` while
+the copy-mark sweep (6-7.6 ms, exclusive, on the submitting thread) and the pin sweep (12-13.5 ms, shared, a
+below-normal background thread) held it every 600 submits, with their virtual cores held. With `MKW_TRACE=perf` the
+slow-frame ledger names that path (`nvn_end`, `nvn_mem`, `nvn_fin`, `nvn_flush`, the waits `nvn_lockw` and
+`nvn_poolw`, the sweeps `nvn_msweep` and `nvn_pinhold`, heap calls `nvn_alloc`, counts `nvn_recs_n` and `nvn_kib_n`).
+`MKW_NVN_SWEEP_SLICE`, on by default, walks the mark sweep in a slice per submit and has the pin sweep list the copies
+under the lock and read them without it (released copies wait on the zombie list until it is done). In a console A/B
+over the first rally of a knockout it raised the 1 % low from 41.0 to 46.5 fps and cut the frames of 25 ms or more on
+that beat from 145 to 6; `0` brings the whole sweeps back and `ab` compares them. Reusing recording buffers and giving the
+virtual core up while waiting for `copy_lock` measured no gain (45.2 fps in both blocks) and were left out.
+
 The hang watch's stacks (`plat_sample_stacks`) come from a stack scan on the PS5: `backtrace` stops at the signal
 trampoline there, so the handler lists the values on the interrupted stack that point into the executable, between the
 stack pointer and the thread's registration frame (stale values among the callers).

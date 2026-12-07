@@ -58,7 +58,13 @@ enum { PERF_LG_SYNC_REPLAY, PERF_LG_SYNC_GPU, PERF_LG_TEXLOCK, PERF_LG_UPLOAD, P
        PERF_LG_EARLY, PERF_LG_GOV, PERF_LG_CAPTURE, PERF_LG_SPARSE,
        // the replay's split (vk_exec_par.c): its walk (prescan, precheck, plan) and its wait for the chunks and their
        // sends; PERF_LG_DRAWS is a count (the chunked submissions' draws), not ns
-       PERF_LG_RWALK, PERF_LG_RCHUNKS, PERF_LG_DRAWS, PERF_LG_N };
+       PERF_LG_RWALK, PERF_LG_RCHUNKS, PERF_LG_DRAWS,
+       // the NVN command-buffer recording path (nvn_api_cmd.c, any thread): EndRecording, Add{Control,Command}Memory
+       // (copy releases), Finalize, MemoryPoolFlushMappedRange; waits for copy_lock and, inside the flush, pool_lock;
+       // the copy-mark sweep and the pin sweep's hold of copy_lock; the C heap calls of recording buffers and copies;
+       // recordings ended and KiB copied (counts). The 150-frame burst (T-013, decomp trial 10) is named by these.
+       PERF_LG_NVN_END, PERF_LG_NVN_MEM, PERF_LG_NVN_FIN, PERF_LG_NVN_FLUSH, PERF_LG_NVN_LOCKW, PERF_LG_NVN_POOLW,
+       PERF_LG_NVN_MSWEEP, PERF_LG_NVN_PINHOLD, PERF_LG_NVN_ALLOC, PERF_LG_NVN_RECS, PERF_LG_NVN_KIB, PERF_LG_N };
 void perf_ledger(int kind, uint64_t ns);
 void perf_present(uint64_t frame);
 void perf_summary_flush(void);                  // prints the frame-time summary of the running period (exit); the 60 s lines come from perf_present
