@@ -455,6 +455,10 @@ msgctxt "UI_MENU_PERF_FPS"
 msgid "FPS"
 msgstr "FPS"
 
+msgctxt "UI_MENU_PERF_COMPACT"
+msgid "Compact"
+msgstr "コンパクト"
+
 msgctxt "UI_MENU_PERF_FULL"
 msgid "Full"
 msgstr "フル"

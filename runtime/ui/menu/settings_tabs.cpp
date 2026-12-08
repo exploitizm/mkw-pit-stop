@@ -448,8 +448,8 @@ static void rows_graphics(void) {
     opt_toggle("MKW_VRR", UI_MENU_VRR, UI_MENU_VRR_DESC);   // gfx/vk/device/vk_framegen.c fits, live
 #endif
     opt_toggle("MKW_LOW_LATENCY", UI_MENU_LOW_LATENCY, UI_MENU_LOW_LATENCY_DESC);   // core/boot/frame_jit.c, live
-    static const UiTextId perf[] = {UI_MENU_PERF_OFF, UI_MENU_PERF_FPS, UI_MENU_PERF_FULL};
-    opt_choice("MKW_PERF_OVERLAY", UI_MENU_PERF_OVERLAY, perf, 3, UI_MENU_PERF_OVERLAY_DESC);
+    static const UiTextId perf[] = {UI_MENU_PERF_OFF, UI_MENU_PERF_FPS, UI_MENU_PERF_COMPACT, UI_MENU_PERF_FULL};
+    opt_choice("MKW_PERF_OVERLAY", UI_MENU_PERF_OVERLAY, perf, 4, UI_MENU_PERF_OVERLAY_DESC);
 }
 
 static void tab_graphics(float scale) {
@@ -894,8 +894,8 @@ bool settings_rows(int tab, bool pit) {
 void settings_pit_quick(void) {
     opt_slider("MKW_VOLUME", UI_PIT_VOLUME, 0, 100, UI_MENU_VOLUME_DESC, 5, "%.0f %%");
     opt_slider("MKW_RUMBLE_STRENGTH", UI_MENU_RUMBLE_STRENGTH, 0, 300, UI_MENU_RUMBLE_STRENGTH_DESC, 10, "%.0f %%");
-    static const UiTextId perf[] = {UI_MENU_PERF_OFF, UI_MENU_PERF_FPS, UI_MENU_PERF_FULL};
-    opt_choice("MKW_PERF_OVERLAY", UI_PIT_HUD, perf, 3, UI_MENU_PERF_OVERLAY_DESC);
+    static const UiTextId perf[] = {UI_MENU_PERF_OFF, UI_MENU_PERF_FPS, UI_MENU_PERF_COMPACT, UI_MENU_PERF_FULL};
+    opt_choice("MKW_PERF_OVERLAY", UI_PIT_HUD, perf, 4, UI_MENU_PERF_OVERLAY_DESC);
 }
 
 void settings_reset_all(void) { reset_all(); }

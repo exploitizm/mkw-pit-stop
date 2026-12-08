@@ -374,6 +374,15 @@ uint64_t plat_mem_dmem_avail(void);                        // PS5: free direct m
 // PS5: all free direct memory, summed over its free areas (plat_mem_dmem_avail is the largest one only); a lower bound
 // when the scan was cut short. UINT64_MAX elsewhere, or when another scan is running.
 uint64_t plat_mem_dmem_free_total(void);
+// The compact performance overlay's direct-memory headroom (MKW_PERF_OVERLAY=compact, ui/menu/menu.cpp): while
+// plat_mem_dmem_watch(1) holds, the memory headroom thread (gfx/vk/mem/vk_headroom.c, every 200-500 ms, off the
+// frame's threads) calls plat_mem_dmem_watch_tick, which reads the free areas once a second. plat_mem_dmem_last gives the
+// last free total and largest area found by that or any other caller of plat_mem_dmem_free_total / plat_mem_dmem_avail,
+// and when (plat_now_ns): atomic loads only, no system call and no lock, so the present thread can call it. Returns 0
+// when nothing was read yet, and always outside the PS5.
+void plat_mem_dmem_watch(int on);
+void plat_mem_dmem_watch_tick(void);
+int plat_mem_dmem_last(uint64_t *free_total, uint64_t *largest, uint64_t *at_ns);
 void plat_mem_backed_summary(char *out, size_t cap);     // PS5: guest backed memory and free dmem, one line; "" elsewhere
 // MKW_BENCH's memory report (core/diag/bench_mem.c): what a platform can say about memory pressure, -1 where it cannot
 // (all of it outside the PS5, whose process and system memory bench_mem.c reads with plat_process_memory/plat_mem_info).

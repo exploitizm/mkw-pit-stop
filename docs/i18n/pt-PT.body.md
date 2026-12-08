@@ -133,7 +133,7 @@ Prime **Options + clique no touchpad** no DualSense (ou **F1** no computador) em
 | **L1 / R1** | Categoria anterior / seguinte em **All settings** |
 
 - **As linhas rápidas** do primeiro ecrã ajustam em tempo real **Master volume** (0–100%), **Vibration strength**
-  (0–300%) e **Performance HUD** (Off, FPS, Full).
+  (0–300%) e **Performance HUD** (Off, FPS, Compact, Full).
 - **All settings** abre **Display**, **Graphics**, **Controls** (com captura de botões por ação em tempo real),
   **Audio**, **General**, **Advanced**, **Hacks** (desbloquear todos os pilotos, veículos, adesivos e a Copa Especial) e
   **Multiplayer**. As alterações são guardadas automaticamente em `/app0/mkw.ini`.
