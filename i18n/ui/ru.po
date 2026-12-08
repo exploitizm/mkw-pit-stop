@@ -1058,6 +1058,38 @@ msgctxt "UI_MENU_PS5_PAD_SPEAKER_VOL_DESC"
 msgid "The controller speaker's volume."
 msgstr ""
 
+msgctxt "UI_MENU_PS5_GYRO_STEER"
+msgid "Gyro steering"
+msgstr "Руление гироскопом"
+
+msgctxt "UI_MENU_PS5_GYRO_STEER_DESC"
+msgid ""
+"Steer by turning the controller like a wheel, in races only. The left stick takes over as you "
+"move it. Works without the game's own motion controls."
+msgstr ""
+"Рулите, поворачивая контроллер как руль, только в гонках. Левый стик берёт управление, когда вы "
+"его двигаете. Работает без управления движением самой игры."
+
+msgctxt "UI_MENU_PS5_GYRO_SENS"
+msgid "Gyro sensitivity"
+msgstr "Чувствительность гироскопа"
+
+msgctxt "UI_MENU_PS5_GYRO_SENS_DESC"
+msgid "How far to turn the controller for full steering: at 1, a 45 degree turn; higher needs less."
+msgstr ""
+"Насколько повернуть контроллер для полного поворота: при 1 — на 45 градусов; больше — нужно "
+"меньше."
+
+msgctxt "UI_MENU_PS5_GYRO_DEADZONE"
+msgid "Gyro dead zone"
+msgstr "Мёртвая зона гироскопа"
+
+msgctxt "UI_MENU_PS5_GYRO_DEADZONE_DESC"
+msgid "How far to turn the controller before the kart steers, so holding it level drives straight."
+msgstr ""
+"Насколько повернуть контроллер, прежде чем карт начнёт поворачивать, чтобы ровно удерживаемый он "
+"ехал прямо."
+
 msgctxt "UI_MENU_KEYBOARD_PLAYER"
 msgid "Keyboard player"
 msgstr "Игрок клавиатуры"

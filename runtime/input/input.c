@@ -15,6 +15,7 @@
 #else
 #include <stdbool.h>
 #include "ps5_input.h"
+#include "ps5_motion.h"
 #ifndef SDL_STANDARD_GRAVITY
 #define SDL_STANDARD_GRAVITY 9.80665f
 #endif
@@ -395,6 +396,7 @@ static void start(void) {
     plat_xchg32(&pad_labels[3], PAD_LABEL_TRIANGLE);
     (void)pad_layout_get();
     state = 1;
+    ps5_motion_start();   // the DualSense's gyro and accelerometer, players 1-4, on a thread of its own (ps5_motion_pad.c)
 }
 #endif
 
@@ -516,6 +518,14 @@ static int ps5_player_read(int player, uint8_t pd[PAD_COUNT], int32_t sl[2], int
     return 1;
 }
 
+// MKW_PS5_GYRO_STEER=1: the pad's tilt added to the left stick's x, in races only (race_scene.c), so menus, the
+// course select and Pit Stop never drift; the stick takes over as it moves (ps5_gyro_steer_mix).
+static int32_t ps5_gyro_lx(int player, int32_t lx) {
+    if (!race_scene_on()) return lx;
+    int32_t g = ps5_motion_steer(player, kern_now_ns());
+    return g ? ps5_gyro_steer_mix(lx, g) : lx;
+}
+
 static int pad_read(uint8_t pd[PAD_COUNT], int32_t sl[2], int32_t sr[2], int *back, int *touchpad) {
     pads_update();
     int ok = ps5_player_read(0, pd, sl, sr);
@@ -545,6 +555,9 @@ static int poll_merged(uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *rx,
                             abs(pl[0]) > 11468 || abs(pl[1]) > 11468 ||
                             abs(pr[0]) > 11468 || abs(pr[1]) > 11468;
             if (chord_held) pd[PAD_START] = pd[PAD_BACK] = 0;
+#ifdef MKW_PS5_NATIVE
+            pl[0] = ps5_gyro_lx(0, pl[0]);   // after physical_held: a tilted pad is not a held one
+#endif
             b = pb = input_map_pad_buttons(pd, pad_layout_get());
             sl[0] = pl[0], sl[1] = pl[1], sr[0] = pr[0], sr[1] = pr[1];
         }
@@ -725,7 +738,10 @@ void input_poll_player(int player, uint64_t *buttons, int32_t *lx, int32_t *ly, 
             b = input_map_pad_buttons(pd, input_pad_layout_pick(cfg_value("MKW_PAD_LAYOUT"), extra_east_a[player]));
         }
 #else
-        if (ps5_player_read(player, pd, sl, sr)) b = input_map_pad_buttons(pd, pad_layout_get());
+        if (ps5_player_read(player, pd, sl, sr)) {
+            b = input_map_pad_buttons(pd, pad_layout_get());
+            sl[0] = ps5_gyro_lx(player, sl[0]);
+        }
 #endif
     }
     plat_mutex_unlock(&lock);

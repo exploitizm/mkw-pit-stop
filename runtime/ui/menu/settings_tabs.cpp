@@ -563,6 +563,13 @@ static void rows_controls(void) {
     opt_choice("MKW_PS5_PAD_SPEAKER", UI_MENU_PS5_PAD_SPEAKER, speaker, 3, UI_MENU_PS5_PAD_SPEAKER_DESC);
     opt_slider("MKW_PS5_PAD_SPEAKER_VOL", UI_MENU_PS5_PAD_SPEAKER_VOL, 0, 1, UI_MENU_PS5_PAD_SPEAKER_VOL_DESC, 0.05f,
                "%.2f");
+    // the gyro (input/ps5_motion_pad.c): the game's six-axis sensor, and the tilt as the left stick in races
+    opt_toggle("MKW_MOTION", UI_MENU_MOTION, UI_MENU_MOTION_DESC);
+    static const UiTextId gyro[] = {UI_MENU_PERF_OFF, UI_MENU_ON};
+    opt_choice("MKW_PS5_GYRO_STEER", UI_MENU_PS5_GYRO_STEER, gyro, 2, UI_MENU_PS5_GYRO_STEER_DESC);
+    opt_slider("MKW_PS5_GYRO_SENS", UI_MENU_PS5_GYRO_SENS, 0.25f, 2.5f, UI_MENU_PS5_GYRO_SENS_DESC, 0.05f, "%.2f");
+    opt_slider("MKW_PS5_GYRO_DEADZONE", UI_MENU_PS5_GYRO_DEADZONE, 0, 0.25f, UI_MENU_PS5_GYRO_DEADZONE_DESC, 0.01f,
+               "%.2f");
 #else
     opt_toggle("MKW_RUMBLE_TRIGGERS", UI_MENU_RUMBLE_TRIGGERS, UI_MENU_RUMBLE_TRIGGERS_DESC);
     opt_toggle("MKW_SWITCH2", UI_MENU_SWITCH2, UI_MENU_SWITCH2_DESC);   // input/switch2.c, at the next start
