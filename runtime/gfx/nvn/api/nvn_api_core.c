@@ -654,7 +654,7 @@ void nvn_present_fence_note(void) {
 // Also, every 60 presents with waits in them (the loading screens: the loaders wait ~10 ms for each upload they
 // submit, 470 waits in the boot, boot-ht1), where the waited value was when the wait began: not yet recorded by the
 // replay (the latency is ours, the replay queue), or sent and not finished by the GPU (or its completion).
-static uint64_t sw_rep_n, sw_rep_ns, sw_gpu_n, sw_gpu_ns, sw_presents;
+static uint64_t sw_rep_n, sw_rep_ns, sw_subq_n, sw_subq_ns, sw_gpu_n, sw_gpu_ns, sw_presents;
 
 int nvn_fence_frame_rel(uint64_t fence) {
     uint32_t at = __atomic_load_n(&present_at, __ATOMIC_RELAXED);
@@ -663,13 +663,26 @@ int nvn_fence_frame_rel(uint64_t fence) {
     return k;
 }
 
-static void sync_wait_note(uint64_t fence, uint64_t ns, uint64_t issued_at_start) {
+static void sync_wait_note(uint64_t fence, uint64_t ns, uint64_t issued_at_start, int has_split, uint64_t rep_ns,
+                           uint64_t subq_ns, uint64_t gpu_ns) {
     static uint64_t n[4], t[4], total;
     int k = nvn_fence_frame_rel(fence);
     __atomic_fetch_add(&n[k], 1, __ATOMIC_RELAXED), __atomic_fetch_add(&t[k], ns, __ATOMIC_RELAXED);
-    perf_ledger(fence > issued_at_start ? PERF_LG_SYNC_REPLAY : PERF_LG_SYNC_GPU, ns);
-    if (fence > issued_at_start) __atomic_fetch_add(&sw_rep_n, 1, __ATOMIC_RELAXED), __atomic_fetch_add(&sw_rep_ns, ns, __ATOMIC_RELAXED);
-    else __atomic_fetch_add(&sw_gpu_n, 1, __ATOMIC_RELAXED), __atomic_fetch_add(&sw_gpu_ns, ns, __ATOMIC_RELAXED);
+    if (has_split) {
+        if (rep_ns) perf_ledger(PERF_LG_SYNC_REPLAY, rep_ns);
+        if (subq_ns) perf_ledger(PERF_LG_SYNC_SUBQ, subq_ns);
+        if (gpu_ns) perf_ledger(PERF_LG_SYNC_GPU, gpu_ns);
+        if (rep_ns >= subq_ns && rep_ns >= gpu_ns)
+            __atomic_fetch_add(&sw_rep_n, 1, __ATOMIC_RELAXED), __atomic_fetch_add(&sw_rep_ns, rep_ns, __ATOMIC_RELAXED);
+        else if (subq_ns >= gpu_ns)
+            __atomic_fetch_add(&sw_subq_n, 1, __ATOMIC_RELAXED), __atomic_fetch_add(&sw_subq_ns, subq_ns, __ATOMIC_RELAXED);
+        else
+            __atomic_fetch_add(&sw_gpu_n, 1, __ATOMIC_RELAXED), __atomic_fetch_add(&sw_gpu_ns, gpu_ns, __ATOMIC_RELAXED);
+    } else {
+        perf_ledger(fence > issued_at_start ? PERF_LG_SYNC_REPLAY : PERF_LG_SYNC_GPU, ns);
+        if (fence > issued_at_start) __atomic_fetch_add(&sw_rep_n, 1, __ATOMIC_RELAXED), __atomic_fetch_add(&sw_rep_ns, ns, __ATOMIC_RELAXED);
+        else __atomic_fetch_add(&sw_gpu_n, 1, __ATOMIC_RELAXED), __atomic_fetch_add(&sw_gpu_ns, ns, __ATOMIC_RELAXED);
+    }
     if (__atomic_add_fetch(&total, 1, __ATOMIC_RELAXED) % 600) return;
     rt_log("nvn: blocking SyncWaits by the frame of the fence: not presented yet %llu (%.1f ms), last presented %llu "
            "(%.1f ms), the one before %llu (%.1f ms), older %llu (%.1f ms)", (unsigned long long)n[0], t[0] / 1e6,
@@ -680,12 +693,14 @@ static void sync_wait_note(uint64_t fence, uint64_t ns, uint64_t issued_at_start
 void nvn_sync_wait_window(void) {   // from the present, MKW_TRACE=perf
     if (++sw_presents % 60) return;
     uint64_t rn = __atomic_exchange_n(&sw_rep_n, 0, __ATOMIC_RELAXED), rt = __atomic_exchange_n(&sw_rep_ns, 0, __ATOMIC_RELAXED);
+    uint64_t sn = __atomic_exchange_n(&sw_subq_n, 0, __ATOMIC_RELAXED), st = __atomic_exchange_n(&sw_subq_ns, 0, __ATOMIC_RELAXED);
     uint64_t gn = __atomic_exchange_n(&sw_gpu_n, 0, __ATOMIC_RELAXED), gt = __atomic_exchange_n(&sw_gpu_ns, 0, __ATOMIC_RELAXED);
-    if (!rn && !gn) return;
-    rt_log("perf: frame %llu: blocking SyncWaits: value not yet recorded by the replay %llu (%.1f ms, %.2f each), "
-           "sent and waiting for the GPU %llu (%.1f ms, %.2f each)", (unsigned long long)sw_presents,
-           (unsigned long long)rn, rt / 1e6, rn ? rt / 1e6 / (double)rn : 0.0, (unsigned long long)gn, gt / 1e6,
-           gn ? gt / 1e6 / (double)gn : 0.0);
+    if (!rn && !sn && !gn) return;
+    rt_log("perf: frame %llu: blocking SyncWaits: replay %llu (%.1f ms, %.2f each), sub_q %llu (%.1f ms, %.2f each), "
+           "gpu %llu (%.1f ms, %.2f each)", (unsigned long long)sw_presents,
+           (unsigned long long)rn, rt / 1e6, rn ? rt / 1e6 / (double)rn : 0.0,
+           (unsigned long long)sn, st / 1e6, sn ? st / 1e6 / (double)sn : 0.0,
+           (unsigned long long)gn, gt / 1e6, gn ? gt / 1e6 / (double)gn : 0.0);
 }
 
 // A poll (timeout under 1 ms) of a fence not done: on the console the GPU is done with a submit within the frame, here
@@ -781,7 +796,9 @@ NVN_API(nvnSyncWait) {
     }
     if (t0) {
         uint64_t dt = kern_now_ns() - t0;
-        sync_wait_note(s->fence, dt, iss0);
+        uint64_t rep_ns = 0, subq_ns = 0, gpu_ns = 0;
+        int has_split = b->fence_wait_split && b->fence_wait_split(s->fence, &rep_ns, &subq_ns, &gpu_ns);
+        sync_wait_note(s->fence, dt, iss0, has_split, rep_ns, subq_ns, gpu_ns);
         perf_fence_site("nvnSyncWait", c->x[30], nvn_fence_frame_rel(s->fence), dt);
     }
     if (ok) b->cpu_synced(s->fence);

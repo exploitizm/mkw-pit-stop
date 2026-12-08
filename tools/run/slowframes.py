@@ -38,7 +38,7 @@ END = ("bench: result", "race: out of the race", "bench: no finish seen", "bench
 # replay did; the precheck pass holds uploads and texture-lock waits; an upload holds its ASTC decode.
 CHILDREN = {
     "sync_replay": ["replay"],
-    "replay": ["replay_walk", "replay_chunks", "precheck", "texlock", "upload", "astc", "sparse", "gov"],
+    "replay": ["replay_walk", "replay_chunks", "precheck", "texlock", "upload", "astc", "sparse", "gov", "pool_init"],
     "replay_walk": ["precheck"],
     "precheck": ["upload", "texlock"],
     "upload": ["astc"],

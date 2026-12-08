@@ -143,6 +143,8 @@ typedef struct {
     uint64_t (*fence_queued)(void);                        // newest value the GPU may be running (a part queued)
     // 1 once every part of value is recorded and handed to the GPU queue (MKW_FENCE_EARLY); NULL: no such point
     int  (*fence_wait_issued)(uint64_t value, uint64_t timeout_ns);
+    // Optional: per-thread breakdown of the most recent fence_wait(value) into replay (pre_rec+rec), sub_q, and true GPU ns.
+    int  (*fence_wait_split)(uint64_t value, uint64_t *replay_ns, uint64_t *subq_ns, uint64_t *gpu_ns);
     // Queues the present and returns at once; the host present goes out at at_ns (kern_now_ns clock), at once when that
     // has passed or at_ns is 0.
     void (*present)(const tex_t *t, const int crop[4], uint64_t at_ns);

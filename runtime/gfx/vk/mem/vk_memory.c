@@ -646,7 +646,12 @@ static int resolve_locked(uint64_t addr, uint64_t size, VkMemSpan *out) {
         plat_mutex_lock(&pool_lock);
         e = pidx_find(&pool_index, (uintptr_t)addr, size);
         r = e ? e->buf : NULL;
-        if (r && r->lazy && r->lazy_retry <= sub_now) hang_mark_val("resolve: lazy_back", r->lo), lazy_back(r);
+        if (r && r->lazy && r->lazy_retry <= sub_now) {
+            uint64_t lt0 = (rt_trace & RT_TRACE_PERF) ? plat_now_ns() : 0;
+            hang_mark_val("resolve: lazy_back", r->lo);
+            lazy_back(r);
+            if (lt0) perf_ledger(PERF_LG_POOL_INIT, plat_now_ns() - lt0);
+        }
         plat_mutex_unlock(&pool_lock);
         hang_mark(prev);
         plat_mutex_lock_shared(&pool_lock);

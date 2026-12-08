@@ -115,12 +115,13 @@ void perf_replay(uint64_t t0) {
 // it: with the game a frame ahead of the replay, a slow frame's ledger holds the game's next frame and the replay of
 // its own, which is what ran in its period.
 static volatile int64_t ledger[PERF_LG_N];
-static const char *const ledger_name[PERF_LG_N] = {"sync_replay", "sync_gpu",   "texlock",       "upload",
-                                                   "astc",        "precheck",   "early",         "gov",
-                                                   "capture",     "sparse",     "replay_walk",   "replay_chunks",
-                                                   "draws_n",     "nvn_end",    "nvn_mem",       "nvn_fin",
-                                                   "nvn_flush",   "nvn_lockw",  "nvn_poolw",     "nvn_msweep",
-                                                   "nvn_pinhold", "nvn_alloc",  "nvn_recs_n",    "nvn_kib_n"};
+static const char *const ledger_name[PERF_LG_N] = {"sync_replay", "sync_subq",  "sync_gpu",      "texlock",
+                                                   "upload",      "astc",       "precheck",      "early",
+                                                   "gov",         "capture",    "sparse",        "pool_init",
+                                                   "replay_walk", "replay_chunks", "draws_n",    "nvn_end",
+                                                   "nvn_mem",     "nvn_fin",    "nvn_flush",     "nvn_lockw",
+                                                   "nvn_poolw",   "nvn_msweep", "nvn_pinhold",   "nvn_alloc",
+                                                   "nvn_recs_n",  "nvn_kib_n"};
 _Static_assert(sizeof ledger_name / sizeof *ledger_name == PERF_LG_N, "a name for each ledger kind");
 
 __attribute__((weak)) int vk_mem_ww_sites_take(char *out, size_t cap, uint64_t min_ns);   // vk_mem_gen.c

@@ -54,8 +54,8 @@ void perf_count(int kind);
 // the "perf: slow frame" line so tools/run/slowframes.py can tell what a slow frame was made of (the 60-frame lines
 // only give window totals). Names in perf.c ledger_name. Page protection and PACK unpacks come from the platform
 // (plat_mem_cost_ns), the replay from perf_replay.
-enum { PERF_LG_SYNC_REPLAY, PERF_LG_SYNC_GPU, PERF_LG_TEXLOCK, PERF_LG_UPLOAD, PERF_LG_ASTC, PERF_LG_PRECHECK,
-       PERF_LG_EARLY, PERF_LG_GOV, PERF_LG_CAPTURE, PERF_LG_SPARSE,
+enum { PERF_LG_SYNC_REPLAY, PERF_LG_SYNC_SUBQ, PERF_LG_SYNC_GPU, PERF_LG_TEXLOCK, PERF_LG_UPLOAD, PERF_LG_ASTC,
+       PERF_LG_PRECHECK, PERF_LG_EARLY, PERF_LG_GOV, PERF_LG_CAPTURE, PERF_LG_SPARSE, PERF_LG_POOL_INIT,
        // the replay's split (vk_exec_par.c): its walk (prescan, precheck, plan) and its wait for the chunks and their
        // sends; PERF_LG_DRAWS is a count (the chunked submissions' draws), not ns
        PERF_LG_RWALK, PERF_LG_RCHUNKS, PERF_LG_DRAWS,
