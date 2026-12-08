@@ -1,4 +1,4 @@
-<!-- translated from README.md 84c6832c04b6 body 060416f4c2da -->
+<!-- translated from README.md b18b113f48f7 body 610b24adafb6 -->
 
 <p align="center"><img src="../images/icon.svg" width="144" alt="Mario Kart World: Pit Stop icon"></p>
 
@@ -169,7 +169,7 @@ Pressione **Options + clique no touchpad** no DualSense (ou **F1** no desktop) e
 | **L1 / R1** | Categoria anterior / seguinte em **All settings** |
 
 - **As linhas rápidas** da primeira tela ajustam em tempo real **Master volume** (0–100%), **Vibration strength**
-  (0–300%) e **Performance HUD** (Off, FPS, Full).
+  (0–300%) e **Performance HUD** (Off, FPS, Compact, Full).
 - **All settings** abre **Display**, **Graphics**, **Controls** (com captura de botões por ação em tempo real),
   **Audio**, **General**, **Advanced**, **Hacks** (desbloquear todos os pilotos, veículos, adesivos e a Copa Especial) e
   **Multiplayer**. As mudanças são salvas automaticamente em `/app0/mkw.ini`.

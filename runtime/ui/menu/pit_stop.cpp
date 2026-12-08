@@ -62,6 +62,8 @@ void pit_load_fonts(float scale) {
     heading_font = menu_look_font_at(72.0f * scale);
 }
 
+ImFont *pit_heading_font(void) { return heading_font; }
+
 void pit_open(void) {
     pit = {};
     pit.pad_prompts = input_last_device() == INPUT_DEVICE_PAD;

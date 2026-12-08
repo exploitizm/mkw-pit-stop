@@ -1,4 +1,4 @@
-<!-- translated from README.md 84c6832c04b6 body 2a1dd7a634a5 -->
+<!-- translated from README.md b18b113f48f7 body ddd4bf350e45 -->
 
 <p align="center"><img src="../images/icon.svg" width="144" alt="Mario Kart World: Pit Stop icon"></p>
 
@@ -155,7 +155,7 @@ API, NVN2, API स्तर पर Vulkan के ऊपर दोबारा �
 | **L1 / R1** | **All settings** में पिछली / अगली श्रेणी |
 
 - पहली स्क्रीन की **त्वरित पंक्तियाँ** लाइव बदलती हैं: **Master volume** (0–100%), **Vibration strength** (0–300%) और
-  **Performance HUD** (Off, FPS, Full)।
+  **Performance HUD** (Off, FPS, Compact, Full)।
 - **All settings** में **Display**, **Graphics**, **Controls** (हर एक्शन के लिए लाइव बटन कैप्चर), **Audio**, **General**,
   **Advanced**, **Hacks** (सभी ड्राइवर, वाहन, स्टिकर और स्पेशल कप अनलॉक) और **Multiplayer** खुलते हैं। बदलाव अपने-आप
   `/app0/mkw.ini` में सहेजे जाते हैं।

@@ -1,4 +1,4 @@
-<!-- translated from README.md 84c6832c04b6 body 0de50b629bcb -->
+<!-- translated from README.md b18b113f48f7 body 3832687235f7 -->
 
 <p align="center"><img src="../images/icon.svg" width="144" alt="Mario Kart World: Pit Stop icon"></p>
 
@@ -173,7 +173,7 @@ zu öffnen ([docs/ps5/pit-stop.md](../../docs/ps5/pit-stop.md)):
 | **L1 / R1** | Vorherige / nächste Kategorie in **All settings** |
 
 - **Schnellzeilen** auf dem ersten Bildschirm ändern live **Master volume** (0–100 %), **Vibration strength** (0–300 %)
-  und **Performance HUD** (Off, FPS, Full).
+  und **Performance HUD** (Off, FPS, Compact, Full).
 - **All settings** öffnet **Display**, **Graphics**, **Controls** (mit live Tastenbelegung pro Aktion), **Audio**,
   **General**, **Advanced**, **Hacks** (alle Fahrer, Fahrzeuge, Sticker und den Spezial-Cup freischalten) und
   **Multiplayer**. Änderungen werden automatisch in `/app0/mkw.ini` gespeichert.

@@ -66,7 +66,13 @@ cells from Controls.
 - Reuse the setting definitions, labels, actions and quality preset logic in
   [settings_tabs.cpp](../../runtime/ui/menu/settings_tabs.cpp). Expose category bodies to Pit Stop independently of
   the existing tab bar, which the launcher keeps using. The quick rows use `MKW_VOLUME` (0–100% in steps of 5),
-  `MKW_RUMBLE_STRENGTH` (0–300% in steps of 10) and `MKW_PERF_OVERLAY` (Off, FPS, Full).
+  `MKW_RUMBLE_STRENGTH` (0–300% in steps of 10) and `MKW_PERF_OVERLAY` (Off, FPS, Compact, Full). Compact is a
+  small panel in the top right corner for TV play: the frame rate (game/shown with frame generation), frame time and
+  1 % / 0.1 % lows coloured against the target rate, a graph of the last 120 game frame times with guides at 16.7 and
+  33.3 ms, the picture's lines with FIX or DYN (`MKW_FIXED_RES`) and the target rate, and on the PS5 the free direct
+  memory and its largest area (`DMEM` / `MAX` in MiB, amber under 300 / 128, red under 128 / 32). The memory is read
+  once a second by the VMA headroom thread, never on the present thread (`plat_mem_dmem_last`); with
+  `MKW_VRAM_HEADROOM=0` that row stays empty. Compact starts none of Full's sampling.
   Keep the [cfg metadata](../../runtime/core/base/cfg.h) as the source for defaults, environment locks and restart
   flags. The runtime exposes the existing catalogue, with platform-specific rows where supported.
 - Reuse setting writes, debounced persistence and reset from

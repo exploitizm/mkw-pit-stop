@@ -54,7 +54,7 @@ static const CfgRow rows[] = {
     S("WINDOW_SIZE", "display", "1920x1080", NULL, LIVE),
     S("VK_PRESENT", "display", "mailbox", "mailbox|fifo|immediate", LIVE),
     S("GPU_INDEX", "display", "", NULL, RESTART),
-    S("PERF_OVERLAY", "display", "off", "off|fps|full", LIVE),
+    S("PERF_OVERLAY", "display", "off", "off|fps|compact|full", LIVE),
     S("FPS", "display", "auto", "auto|game|60|30|20|15", LIVE),
     // split screen (2-4 players on this machine) at 30 fps at most (game.c); same: MKW_FPS as for one player
     S("LOGIC_HZ", "display", "60", "60|120|144|240", RESTART),

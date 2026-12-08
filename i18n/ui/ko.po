@@ -465,6 +465,10 @@ msgctxt "UI_MENU_PERF_FPS"
 msgid "FPS"
 msgstr "FPS"
 
+msgctxt "UI_MENU_PERF_COMPACT"
+msgid "Compact"
+msgstr "간략"
+
 msgctxt "UI_MENU_PERF_FULL"
 msgid "Full"
 msgstr "전체"
