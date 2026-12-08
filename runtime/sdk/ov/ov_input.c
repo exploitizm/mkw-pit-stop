@@ -23,6 +23,7 @@
 #include "platform/platform.h"
 #ifdef MKW_PS5_NATIVE
 #include "platform/ps5_haptics.h"
+#include "platform/ps5_lightbar.h"
 #endif
 #include "ui/menu/menu.h"
 #include "ui_text.h"
@@ -395,9 +396,10 @@ static void play(int side, const VibrationValue *v) {
     vib_last[side] = c;
     vib_at[side] = now;
 #ifdef MKW_PS5_NATIVE
+    rumble_cfg();
+    float on = vib_allowed ? 1.0f : 0.0f;
+    ps5_lightbar_rumble(side / 2, on * fmaxf(clamp01(c.amp_low), clamp01(c.amp_high)));   // a spike flashes the bar
     if (ps5_haptics_active(side / 2)) {   // that player's DualSense actuators play both bands (ps5_haptics.c)
-        rumble_cfg();
-        float on = vib_allowed ? 1.0f : 0.0f;
         ps5_haptics_set(side / 2, side & 1, on * motor(clamp01(c.amp_low)) / 65535.0f, c.freq_low,
                         on * motor(clamp01(c.amp_high)) / 65535.0f, c.freq_high, on * motor(1.0f) / 65535.0f);
         plat_mutex_unlock(&vib_lock);

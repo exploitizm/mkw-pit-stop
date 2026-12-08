@@ -16,6 +16,7 @@
 #include <stdbool.h>
 #include "ps5_input.h"
 #include "ps5_motion.h"
+#include "platform/ps5_lightbar.h"
 #include "platform/ps5_triggers.h"
 #ifndef SDL_STANDARD_GRAVITY
 #define SDL_STANDARD_GRAVITY 9.80665f
@@ -491,21 +492,26 @@ static void pads_update(void) {
                 break;
             }
         }
+        uint8_t rgb[3];
+        player_colour(player_number[p], rgb);
+        uint32_t colour = (uint32_t)rgb[0] << 16 | (uint32_t)rgb[1] << 8 | rgb[2];
         if (count > 0) {
             const struct pad_reading *latest = &readings[count - 1];
             if (p == 0) ps5_raw_held0 = latest->buttons, ps5_raw_connected0 = latest->connected;
             Ps5PadSample raw = ps5_sample_of(latest);
             input_ps5_update(sample, (connected & (1u << p)) && latest->connected, &raw);
             ps5_triggers_feed(p, sample->valid, raw.l2, raw.r2, raw.lx);   // atomic stores (platform/ps5_triggers.c)
+            // and platform/ps5_lightbar.c, with L1 and R1 as fully pressed L2 and R2: the game takes either for the item
+            // and the hop (T-042: the item on L1 left the bar blue)
+            ps5_lightbar_feed(p, sample->valid, raw.down[PAD_L] ? 255 : raw.l2, raw.down[PAD_R] ? 255 : raw.r2, raw.lx,
+                              colour);
         } else {
             input_ps5_update(sample, (connected & (1u << p)) != 0, NULL);
-            if (!sample->valid) ps5_triggers_feed(p, 0, 0, 0, 128);
+            if (!sample->valid) ps5_triggers_feed(p, 0, 0, 0, 128), ps5_lightbar_feed(p, 0, 0, 0, 128, colour);
         }
         if (p == 0 && (interrupted || was_valid != sample->valid)) menu_pad_generation++;
         if (sample->valid && !was_valid) {
-            uint8_t rgb[3];
-            player_colour(player_number[p], rgb);
-            pad_player_light_bar(p, rgb[0], rgb[1], rgb[2]);
+            if (!ps5_lightbar_owns()) pad_player_light_bar(p, rgb[0], rgb[1], rgb[2]);   // else its thread shows it
             rt_log("input: DualSense of player %d connected (controller %d)", p + 1, player_number[p] + 1);
         } else if (!sample->valid && was_valid)
             rt_log("input: DualSense of player %d disconnected", p + 1);
@@ -713,7 +719,7 @@ void input_player_number(int player, int number) {
 #ifndef MKW_PS5_NATIVE
     if (changed && state == 1) pad_show_number(player ? extra[player] : pad, number);
 #else
-    if (changed && state == 1 && player < PS5_PAD_PLAYERS && ps5_pads[player].valid) {
+    if (changed && state == 1 && player < PS5_PAD_PLAYERS && ps5_pads[player].valid && !ps5_lightbar_owns()) {
         uint8_t rgb[3];
         player_colour(number, rgb);
         pad_player_light_bar(player, rgb[0], rgb[1], rgb[2]);

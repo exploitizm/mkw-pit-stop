@@ -109,6 +109,14 @@ cells from Controls.
   the sensor as it is, as on the console. `MKW_PS5_GYRO_STEER=probe` (an `mkw.ini` setting) logs every pad's raw and
   converted reading twice a second, to check the axes on the console
   ([ps5_motion.c](../../runtime/input/ps5_motion.c), [ps5_motion_pad.c](../../runtime/input/ps5_motion_pad.c)).
+- Light bar (Controls, T-042): `MKW_PS5_LIGHTBAR` Dynamic (default), Player colour or Off, live. Dynamic with one pad:
+  Pit Stop's ice cyan while it is open, the player's colour in menus, a steady racing blue in races, the drift's charge
+  as cyan blue, orange and purple (0.8, 2.0 and 3.8 s of R2 held with the stick out), a bright 0.4 s flash of that
+  colour when R2 lets go of a charged drift, a 0.35 s crimson flash on a rumble spike (a shell, a wall; at most one per
+  1.55 s, so off-road rumble does not strobe) and gold while L2 holds an item behind. With two or more pads each shows
+  its player's colour (blue, red, green, pink), and one pad again goes back to dynamic. `probe` (an `mkw.ini` setting)
+  steps player 1's bar through six colours for 0.8 s each at the start. Colours change from the light bar's own
+  thread, only when they change and at most 29 times a second ([ps5_lightbar.c](../../runtime/platform/ps5_lightbar.c)).
 
 ## Acceptance checks
 

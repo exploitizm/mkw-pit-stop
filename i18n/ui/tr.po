@@ -1206,6 +1206,28 @@ msgctxt "UI_MENU_PS5_TRIGGERS_STRENGTH_DESC"
 msgid "How firm the adaptive triggers' click and drift tension are. 0 leaves them loose."
 msgstr ""
 
+msgctxt "UI_MENU_PS5_LIGHTBAR"
+msgid "Light bar"
+msgstr "Işık çubuğu"
+
+msgctxt "UI_MENU_PS5_LIGHTBAR_DESC"
+msgid ""
+"Dynamic: in races the controller's light follows your drift charge (blue, orange, purple), "
+"flashes on a boost or a hit, and turns gold while you hold an item. With two or more controllers "
+"each shows its player's colour. Player: always the player's colour."
+msgstr ""
+"Dinamik: yarışlarda kontrolcünün ışığı drift şarjını izler (mavi, turuncu, mor), bir turbo ya da "
+"çarpmada parlar ve bir eşya tutarken altın rengine döner. İki veya daha fazla kontrolcüde her "
+"biri kendi oyuncusunun rengini gösterir. Oyuncu: her zaman oyuncunun rengi."
+
+msgctxt "UI_MENU_PS5_LIGHTBAR_DYNAMIC"
+msgid "Dynamic"
+msgstr "Dinamik"
+
+msgctxt "UI_MENU_PS5_LIGHTBAR_PLAYER"
+msgid "Player colour"
+msgstr "Oyuncu rengi"
+
 msgctxt "UI_MENU_BUTTON_ICONS"
 msgid "Button icons"
 msgstr "Tuş simgeleri"
