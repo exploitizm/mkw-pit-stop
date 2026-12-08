@@ -133,6 +133,8 @@ void plat_append_sync(PlatAppend *f) {
     if (f) fsync((int)(intptr_t)f - 1);
 }
 
+int plat_append_close(PlatAppend *f) { return !f || close((int)(intptr_t)f - 1) == 0; }
+
 // Flushes the directory holding path, so a rename into it survives a crash.
 static void sync_dir_of(const char *path) {
     char dir[PATH_MAX];
