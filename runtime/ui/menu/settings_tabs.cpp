@@ -553,7 +553,17 @@ static void rows_controls(void) {
 #endif
     opt_slider("MKW_RUMBLE_STRENGTH", UI_MENU_RUMBLE_STRENGTH, 0, 300, UI_MENU_RUMBLE_STRENGTH_DESC, 10, "%.0f %%");
     opt_slider("MKW_RUMBLE_CURVE", UI_MENU_RUMBLE_CURVE, 0.2f, 1.5f, UI_MENU_RUMBLE_CURVE_DESC, 0.05f, "%.2f");
-#ifndef MKW_PS5_NATIVE
+#ifdef MKW_PS5_NATIVE
+    // the DualSense (platform/ps5_haptics.c, ps5_pad_speaker.c); probe, the last value of each, is left to mkw.ini
+    static const UiTextId haptics[] = {UI_MENU_PS5_HAPTICS_CLASSIC, UI_MENU_ON};
+    opt_choice("MKW_PS5_HAPTICS", UI_MENU_PS5_HAPTICS, haptics, 2, UI_MENU_PS5_HAPTICS_DESC);
+    opt_slider("MKW_PS5_HAPTICS_GAIN", UI_MENU_PS5_HAPTICS_GAIN, 0.5f, 4, UI_MENU_PS5_HAPTICS_GAIN_DESC, 0.1f, "%.1f");
+    opt_slider("MKW_PS5_HAPTICS_AUDIO", UI_MENU_PS5_HAPTICS_AUDIO, 0, 1, UI_MENU_PS5_HAPTICS_AUDIO_DESC, 0.05f, "%.2f");
+    static const UiTextId speaker[] = {UI_MENU_PERF_OFF, UI_MENU_PS5_PAD_SPEAKER_CHIMES, UI_MENU_PS5_PAD_SPEAKER_TV};
+    opt_choice("MKW_PS5_PAD_SPEAKER", UI_MENU_PS5_PAD_SPEAKER, speaker, 3, UI_MENU_PS5_PAD_SPEAKER_DESC);
+    opt_slider("MKW_PS5_PAD_SPEAKER_VOL", UI_MENU_PS5_PAD_SPEAKER_VOL, 0, 1, UI_MENU_PS5_PAD_SPEAKER_VOL_DESC, 0.05f,
+               "%.2f");
+#else
     opt_toggle("MKW_RUMBLE_TRIGGERS", UI_MENU_RUMBLE_TRIGGERS, UI_MENU_RUMBLE_TRIGGERS_DESC);
     opt_toggle("MKW_SWITCH2", UI_MENU_SWITCH2, UI_MENU_SWITCH2_DESC);   // input/switch2.c, at the next start
     opt_toggle("MKW_DSU", UI_MENU_DSU, UI_MENU_DSU_DESC);   // input/dsu.c, live

@@ -395,11 +395,11 @@ static void play(int side, const VibrationValue *v) {
     vib_last[side] = c;
     vib_at[side] = now;
 #ifdef MKW_PS5_NATIVE
-    if (side / 2 == 0 && ps5_haptics_active()) {   // the DualSense's actuators play both bands (ps5_haptics.c)
+    if (ps5_haptics_active(side / 2)) {   // that player's DualSense actuators play both bands (ps5_haptics.c)
         rumble_cfg();
         float on = vib_allowed ? 1.0f : 0.0f;
-        ps5_haptics_set(side & 1, on * motor(clamp01(c.amp_low)) / 65535.0f, c.freq_low,
-                        on * motor(clamp01(c.amp_high)) / 65535.0f, c.freq_high);
+        ps5_haptics_set(side / 2, side & 1, on * motor(clamp01(c.amp_low)) / 65535.0f, c.freq_low,
+                        on * motor(clamp01(c.amp_high)) / 65535.0f, c.freq_high, on * motor(1.0f) / 65535.0f);
         plat_mutex_unlock(&vib_lock);
         return;
     }
@@ -480,8 +480,10 @@ static void ov_vib_permit(Cpu *c) {
     vib_allowed = on;
     uint64_t now = kern_now_ns();
 #ifdef MKW_PS5_NATIVE
-    if (!on && ps5_haptics_active())   // player 1's actuators too, at once rather than when their values go stale
-        for (int s = 0; s < 2; s++) ps5_haptics_set(s, 0, vib_last[s].freq_low, 0, vib_last[s].freq_high);
+    for (int p = 0; !on && p < INPUT_MAX_PLAYERS; p++)   // the pads' actuators too, at once rather than when stale
+        if (ps5_haptics_active(p))
+            for (int s = 0; s < 2; s++)
+                ps5_haptics_set(p, s, 0, vib_last[2 * p + s].freq_low, 0, vib_last[2 * p + s].freq_high, 0);
 #endif
     for (int p = 0; p < INPUT_MAX_PLAYERS; p++) rumble_update(p, now);
     plat_mutex_unlock(&vib_lock);
