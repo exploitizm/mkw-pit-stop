@@ -3901,6 +3901,143 @@ msgctxt "UI_PIT_GB_LOCKED"
 msgid "MKW_MODS is set in the environment: the list cannot change here"
 msgstr ""
 
+msgctxt "UI_PIT_SAVES"
+msgid "Save Backups"
+msgstr "Sauvegardes"
+
+msgctxt "UI_PIT_SAVES_DESC"
+msgid ""
+"Back up this player's save, or bring an earlier backup back at the next start. Backups are zips "
+"in the game folder's backups/, the same the start screen's Tools page makes."
+msgstr ""
+"Sauvegarde la partie de ce joueur, ou remet une sauvegarde précédente au prochain démarrage. Les "
+"sauvegardes sont des zips dans backups/ du dossier du jeu, les mêmes que celles de la page Outils "
+"de l'écran de démarrage."
+
+#. %d: how many backups, %s: their total size
+msgctxt "UI_PIT_SAVES_SUMMARY"
+msgid "%d backups, %s"
+msgstr "%d sauvegardes, %s"
+
+#. %s: what happened, in English ("ok <backup>" or "failed <backup>: <reason>")
+msgctxt "UI_PIT_SAVES_LAST"
+msgid "Last restore: %s"
+msgstr "Dernière restauration : %s"
+
+#. %s: the backup's file name
+msgctxt "UI_PIT_SAVES_PENDING"
+msgid "Pending restore on next boot: %s"
+msgstr "Restauration au prochain démarrage : %s"
+
+msgctxt "UI_PIT_SAVES_CANCEL"
+msgid "Cancel Staged Restore"
+msgstr "Annuler la restauration prévue"
+
+msgctxt "UI_PIT_SAVES_CANCEL_DESC"
+msgid "Keeps the current save: nothing is restored at the next start."
+msgstr "Garde la partie actuelle : rien n'est restauré au prochain démarrage."
+
+msgctxt "UI_PIT_SAVES_CANCELLED"
+msgid "Staged restore cancelled"
+msgstr "Restauration prévue annulée"
+
+msgctxt "UI_PIT_SAVES_CREATE"
+msgid "Create Backup Now"
+msgstr "Créer une sauvegarde"
+
+#. %s: the player's name
+msgctxt "UI_PIT_SAVES_CREATE_DESC"
+msgid ""
+"Copies %s's save into a new zip in backups/. The game keeps running; a save being written is "
+"waited for."
+msgstr ""
+"Copie la partie de %s dans un nouveau zip dans backups/. Le jeu continue ; une sauvegarde en "
+"cours d'écriture est attendue."
+
+msgctxt "UI_PIT_SAVES_WORKING"
+msgid "Working..."
+msgstr "En cours..."
+
+#. %s: the backup's file name, %s: its size
+msgctxt "UI_PIT_SAVES_DONE"
+msgid "Backup saved: %s (%s)"
+msgstr "Sauvegarde créée : %s (%s)"
+
+msgctxt "UI_PIT_SAVES_BUSY"
+msgid "Save in progress - try again in a moment"
+msgstr "Enregistrement en cours - réessayez dans un instant"
+
+#. %s: the reason, in English
+msgctxt "UI_PIT_SAVES_FAILED"
+msgid "Failed: %s"
+msgstr "Échec : %s"
+
+msgctxt "UI_PIT_SAVES_LIST"
+msgid "Backups, newest first"
+msgstr "Sauvegardes, les plus récentes d'abord"
+
+msgctxt "UI_PIT_SAVES_EMPTY"
+msgid "No backups yet"
+msgstr "Aucune sauvegarde pour l'instant"
+
+#. %d: how many
+msgctxt "UI_PIT_SAVES_MORE"
+msgid "%d older backups not shown"
+msgstr "%d sauvegardes plus anciennes non affichées"
+
+#. %u: files in the backup, %s: the zip's size
+msgctxt "UI_PIT_SAVES_FILES"
+msgid "%u files, %s"
+msgstr "%u fichiers, %s"
+
+msgctxt "UI_PIT_SAVES_DAMAGED"
+msgid "Damaged or unreadable"
+msgstr "Endommagée ou illisible"
+
+msgctxt "UI_PIT_SAVES_AUTO"
+msgid "Made before a restore"
+msgstr "Créée avant une restauration"
+
+msgctxt "UI_PIT_SAVES_STAGED_HERE"
+msgid "Staged: restored at the next start"
+msgstr "Prévue : restaurée au prochain démarrage"
+
+msgctxt "UI_PIT_SAVES_RESTORE"
+msgid "Restore on Next Boot"
+msgstr "Restaurer au prochain démarrage"
+
+msgctxt "UI_PIT_SAVES_RESTORE_DESC"
+msgid "Current save will be backed up automatically first. Restart game after staging to apply."
+msgstr ""
+"La partie actuelle sera d'abord sauvegardée automatiquement. Redémarrez le jeu ensuite pour "
+"l'appliquer."
+
+#. %s: the backup's file name
+msgctxt "UI_PIT_SAVES_RESTORE_ASK"
+msgid "Restore %s at the next start?"
+msgstr "Restaurer %s au prochain démarrage ?"
+
+msgctxt "UI_PIT_SAVES_STAGED"
+msgid "Restore staged - restart game to apply"
+msgstr "Restauration prévue - redémarrez le jeu pour l'appliquer"
+
+msgctxt "UI_PIT_SAVES_DELETE"
+msgid "Delete Backup"
+msgstr "Supprimer la sauvegarde"
+
+msgctxt "UI_PIT_SAVES_DELETE_DESC"
+msgid "Removes this zip from backups/ for good."
+msgstr "Retire définitivement ce zip de backups/."
+
+#. %s: the backup's file name
+msgctxt "UI_PIT_SAVES_DELETE_ASK"
+msgid "Delete %s?"
+msgstr "Supprimer %s ?"
+
+msgctxt "UI_PIT_SAVES_DELETED"
+msgid "Backup deleted"
+msgstr "Sauvegarde supprimée"
+
 msgctxt "UI_BOOT_TITLE"
 msgid "Starting up"
 msgstr ""

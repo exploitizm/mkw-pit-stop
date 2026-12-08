@@ -7,6 +7,7 @@
 #include "ui/menu/option_rows.h"
 #include "ui/menu/pit_gb.h"
 #include "ui/menu/pit_mods.h"
+#include "ui/menu/pit_saves.h"
 #include "ui/menu/settings_tabs.h"
 
 extern "C" {
@@ -25,6 +26,7 @@ enum { HOME, ALL, DISPLAY, GRAPHICS, CONTROLS, AUDIO, GENERAL, ADVANCED, HACKS, 
        PAD_BINDS, KEY_BINDS, QUIT, RESET, RESET_BINDS, CAPTURE,
        MOD,   // a mod's pages (pit_mods.cpp: its own stack of screens, each with its own cursor)
        GB,    // the Mods page: installed mods and GameBanana (pit_gb.cpp: its own stack of screens)
+       SAVES, // Save Backups (pit_saves.cpp: its own stack of screens)
        PAGE_COUNT };
 
 struct Category { int tab; UiTextId title, description; };
@@ -163,6 +165,10 @@ static PitResult back(void) {
         if (!pit_gb_back()) go(ALL);
         else go(GB);
         break;
+    case SAVES:
+        if (!pit_saves_back()) go(ALL);
+        else go(SAVES);
+        break;
     default:
         go(ALL);
         break;
@@ -182,6 +188,7 @@ static const char *screen_title(int page) {
     case RESET_BINDS: return menu_text(UI_PIT_BIND_RESET_ASK);
     case MOD: return pit_mods_title();
     case GB: return pit_gb_title();
+    case SAVES: return pit_saves_title();
     default: return "";
     }
 }
@@ -260,7 +267,8 @@ static void heading(const Geometry &g, int screen) {
                          screen == CAPTURE || screen == RESET_BINDS ? screen_title(pit.binding_page) :
                          screen == RESET ? menu_text(UI_MENU_TAB_ADVANCED) :
                          screen == MOD && *pit_mods_parent() ? pit_mods_parent() :
-                         screen == GB && *pit_gb_parent() ? pit_gb_parent() : menu_text(UI_PIT_ALL);
+                         screen == GB && *pit_gb_parent() ? pit_gb_parent() :
+                         screen == SAVES && *pit_saves_parent() ? pit_saves_parent() : menu_text(UI_PIT_ALL);
     dl->AddText(font, 23 * s, ImVec2(g.left, g.top + 109 * s), kPitIce, parent);
 }
 
@@ -305,7 +313,8 @@ static void footer(const Geometry &g, int screen, const OptPitDetail &d) {
     struct Prompt { UiTextId label; int first, second; const char *key1, *key2; };
     Prompt prompts[6];
     int n = 0;
-    const OptPitPage &shown = screen == MOD ? *pit_mods_page() : screen == GB ? *pit_gb_page() : pit.pages[screen];
+    const OptPitPage &shown = screen == MOD ? *pit_mods_page() : screen == GB ? *pit_gb_page()
+                            : screen == SAVES ? *pit_saves_page() : pit.pages[screen];
     bool keyboard = (screen == MOD && pit_mods_keyboard_up()) || (screen == GB && pit_gb_keyboard_up());
     if (shown.count > 1 || keyboard)
         prompts[n++] = {UI_PIT_MOVE, PAD_DPAD_UP, PAD_DPAD_DOWN, "^", "v"};
@@ -374,6 +383,10 @@ static PitResult draw_rows(int screen) {
         if (action(UI_PIT_GB, UI_PIT_GB_DESC, true)) {   // installed mods and GameBanana (pit_gb.cpp)
             pit_gb_open();
             go(GB);
+        }
+        if (action(UI_PIT_SAVES, UI_PIT_SAVES_DESC, true)) {   // the player's save backed up and restored (pit_saves.cpp)
+            pit_saves_open();
+            go(SAVES);
         }
         {   // the mods' pages (their overlay tabs, their Options pages), registered through the "ui" extension
             PitModEntry mods[8];
@@ -514,7 +527,8 @@ PitResult pit_frame(float width, float height, const InputMenuPad &pad, int test
     backdrop(width, height, g);
     heading(g, screen);
     ImGui::PushID(screen);
-    OptPitPage &page = screen == MOD ? *pit_mods_page() : screen == GB ? *pit_gb_page() : pit.pages[screen];
+    OptPitPage &page = screen == MOD ? *pit_mods_page() : screen == GB ? *pit_gb_page()
+                     : screen == SAVES ? *pit_saves_page() : pit.pages[screen];
     OptPitInput in = {cmd == Command::Up ? -1 : cmd == Command::Down ? 1 : 0,
                       cmd == Command::Left ? -1 : cmd == Command::Right ? 1 : 0,
                       cmd == Command::Select, cmd == Command::Clear};
@@ -534,6 +548,8 @@ PitResult pit_frame(float width, float height, const InputMenuPad &pad, int test
             snprintf(hint, sizeof hint, "%s", label);
         }
         if (opt_pit_action(menu_text(UI_MENU_RESET_NO), hint)) back();
+    } else if (screen == SAVES) {
+        pit_saves_rows();
     } else if (screen == GB) {
         if (pit_gb_keyboard_up()) pit_gb_keyboard_draw(g.left, g.list_top, g.list_w, g.scale, in, cmd == Command::Next);
         else pit_gb_rows(in, g.scale);

@@ -3712,6 +3712,136 @@ msgctxt "UI_PIT_GB_LOCKED"
 msgid "MKW_MODS is set in the environment: the list cannot change here"
 msgstr ""
 
+msgctxt "UI_PIT_SAVES"
+msgid "Save Backups"
+msgstr "存档备份"
+
+msgctxt "UI_PIT_SAVES_DESC"
+msgid ""
+"Back up this player's save, or bring an earlier backup back at the next start. Backups are zips "
+"in the game folder's backups/, the same the start screen's Tools page makes."
+msgstr "备份此玩家的存档，或在下次启动时恢复较早的备份。备份是游戏文件夹 backups/ 中的 zip，与启动界面“工具”页面生成的相同。"
+
+#. %d: how many backups, %s: their total size
+msgctxt "UI_PIT_SAVES_SUMMARY"
+msgid "%d backups, %s"
+msgstr "%d 个备份，%s"
+
+#. %s: what happened, in English ("ok <backup>" or "failed <backup>: <reason>")
+msgctxt "UI_PIT_SAVES_LAST"
+msgid "Last restore: %s"
+msgstr "上次恢复：%s"
+
+#. %s: the backup's file name
+msgctxt "UI_PIT_SAVES_PENDING"
+msgid "Pending restore on next boot: %s"
+msgstr "下次启动时恢复：%s"
+
+msgctxt "UI_PIT_SAVES_CANCEL"
+msgid "Cancel Staged Restore"
+msgstr "取消计划的恢复"
+
+msgctxt "UI_PIT_SAVES_CANCEL_DESC"
+msgid "Keeps the current save: nothing is restored at the next start."
+msgstr "保留当前存档：下次启动时不恢复任何内容。"
+
+msgctxt "UI_PIT_SAVES_CANCELLED"
+msgid "Staged restore cancelled"
+msgstr "已取消计划的恢复"
+
+msgctxt "UI_PIT_SAVES_CREATE"
+msgid "Create Backup Now"
+msgstr "立即创建备份"
+
+#. %s: the player's name
+msgctxt "UI_PIT_SAVES_CREATE_DESC"
+msgid ""
+"Copies %s's save into a new zip in backups/. The game keeps running; a save being written is "
+"waited for."
+msgstr "将 %s 的存档复制到 backups/ 中的新 zip。游戏继续运行；会等待正在写入的存档完成。"
+
+msgctxt "UI_PIT_SAVES_WORKING"
+msgid "Working..."
+msgstr "处理中..."
+
+#. %s: the backup's file name, %s: its size
+msgctxt "UI_PIT_SAVES_DONE"
+msgid "Backup saved: %s (%s)"
+msgstr "备份已保存：%s（%s）"
+
+msgctxt "UI_PIT_SAVES_BUSY"
+msgid "Save in progress - try again in a moment"
+msgstr "正在存档 - 请稍后再试"
+
+#. %s: the reason, in English
+msgctxt "UI_PIT_SAVES_FAILED"
+msgid "Failed: %s"
+msgstr "失败：%s"
+
+msgctxt "UI_PIT_SAVES_LIST"
+msgid "Backups, newest first"
+msgstr "备份（最新在前）"
+
+msgctxt "UI_PIT_SAVES_EMPTY"
+msgid "No backups yet"
+msgstr "还没有备份"
+
+#. %d: how many
+msgctxt "UI_PIT_SAVES_MORE"
+msgid "%d older backups not shown"
+msgstr "未显示 %d 个较早的备份"
+
+#. %u: files in the backup, %s: the zip's size
+msgctxt "UI_PIT_SAVES_FILES"
+msgid "%u files, %s"
+msgstr "%u 个文件，%s"
+
+msgctxt "UI_PIT_SAVES_DAMAGED"
+msgid "Damaged or unreadable"
+msgstr "已损坏或无法读取"
+
+msgctxt "UI_PIT_SAVES_AUTO"
+msgid "Made before a restore"
+msgstr "恢复前自动创建"
+
+msgctxt "UI_PIT_SAVES_STAGED_HERE"
+msgid "Staged: restored at the next start"
+msgstr "已计划：下次启动时恢复"
+
+msgctxt "UI_PIT_SAVES_RESTORE"
+msgid "Restore on Next Boot"
+msgstr "下次启动时恢复"
+
+msgctxt "UI_PIT_SAVES_RESTORE_DESC"
+msgid "Current save will be backed up automatically first. Restart game after staging to apply."
+msgstr "当前存档会先自动备份。计划后重启游戏即可应用。"
+
+#. %s: the backup's file name
+msgctxt "UI_PIT_SAVES_RESTORE_ASK"
+msgid "Restore %s at the next start?"
+msgstr "要在下次启动时恢复 %s 吗？"
+
+msgctxt "UI_PIT_SAVES_STAGED"
+msgid "Restore staged - restart game to apply"
+msgstr "已计划恢复 - 重启游戏以应用"
+
+msgctxt "UI_PIT_SAVES_DELETE"
+msgid "Delete Backup"
+msgstr "删除备份"
+
+msgctxt "UI_PIT_SAVES_DELETE_DESC"
+msgid "Removes this zip from backups/ for good."
+msgstr "从 backups/ 中永久删除此 zip。"
+
+#. %s: the backup's file name
+msgctxt "UI_PIT_SAVES_DELETE_ASK"
+msgid "Delete %s?"
+msgstr "要删除 %s 吗？"
+
+msgctxt "UI_PIT_SAVES_DELETED"
+msgid "Backup deleted"
+msgstr "备份已删除"
+
 msgctxt "UI_BOOT_TITLE"
 msgid "Starting up"
 msgstr ""

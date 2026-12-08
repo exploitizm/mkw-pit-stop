@@ -20,6 +20,7 @@
 #include "ui/menu/boot_screen.h"
 #include "plugin.h"
 #include "presence.h"
+#include "save_backup.h"
 #include "version.h"
 
 #define SYM_INIT_START "_ZN2nn4init5StartEmmPFvvES2_S2_"
@@ -392,8 +393,20 @@ static void lock_profile(void) {
 #endif
 }
 
+// A restore Pit Stop's Save Backups staged (core/base/save_backup.h): applied here, with the profile locked and before
+// anything mounts or reads the save, the one moment nothing holds the save in memory. One stat when nothing is staged.
+static void restore_staged_save(void) {
+    char backups[PLAT_PATH_MAX], why[512];
+    if (snprintf(backups, sizeof backups, "%s/backups", cfg_game_dir()) >= (int)sizeof backups) return;
+    int restored = 0;
+    int rc = save_backup_apply_pending(rt_config()->profile_base, backups, &restored, why, sizeof why);
+    if (rc != SB_OK) rt_log("boot: the staged save restore failed: %s (%s)", save_backup_error(rc), why);
+    else if (restored) rt_log("boot: the staged save restore is done");
+}
+
 void rt_boot(void) {
     lock_profile();
+    restore_staged_save();
     check_npdm();
     boot_screen_start();
     presence_start();   // core/presence: Discord Rich Presence, on a thread of its own

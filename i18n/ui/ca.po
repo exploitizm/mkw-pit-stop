@@ -3883,6 +3883,143 @@ msgctxt "UI_PIT_GB_LOCKED"
 msgid "MKW_MODS is set in the environment: the list cannot change here"
 msgstr ""
 
+msgctxt "UI_PIT_SAVES"
+msgid "Save Backups"
+msgstr "Còpies de seguretat"
+
+msgctxt "UI_PIT_SAVES_DESC"
+msgid ""
+"Back up this player's save, or bring an earlier backup back at the next start. Backups are zips "
+"in the game folder's backups/, the same the start screen's Tools page makes."
+msgstr ""
+"Fa una còpia de la partida d'aquest jugador, o recupera una còpia anterior en el pròxim inici. "
+"Les còpies són zips a backups/ de la carpeta del joc, les mateixes que crea la pàgina Eines de la "
+"pantalla d'inici."
+
+#. %d: how many backups, %s: their total size
+msgctxt "UI_PIT_SAVES_SUMMARY"
+msgid "%d backups, %s"
+msgstr "%d còpies, %s"
+
+#. %s: what happened, in English ("ok <backup>" or "failed <backup>: <reason>")
+msgctxt "UI_PIT_SAVES_LAST"
+msgid "Last restore: %s"
+msgstr "Darrera restauració: %s"
+
+#. %s: the backup's file name
+msgctxt "UI_PIT_SAVES_PENDING"
+msgid "Pending restore on next boot: %s"
+msgstr "Restauració en el pròxim inici: %s"
+
+msgctxt "UI_PIT_SAVES_CANCEL"
+msgid "Cancel Staged Restore"
+msgstr "Cancel·la la restauració programada"
+
+msgctxt "UI_PIT_SAVES_CANCEL_DESC"
+msgid "Keeps the current save: nothing is restored at the next start."
+msgstr "Conserva la partida actual: no es restaura res en el pròxim inici."
+
+msgctxt "UI_PIT_SAVES_CANCELLED"
+msgid "Staged restore cancelled"
+msgstr "Restauració programada cancel·lada"
+
+msgctxt "UI_PIT_SAVES_CREATE"
+msgid "Create Backup Now"
+msgstr "Crea una còpia ara"
+
+#. %s: the player's name
+msgctxt "UI_PIT_SAVES_CREATE_DESC"
+msgid ""
+"Copies %s's save into a new zip in backups/. The game keeps running; a save being written is "
+"waited for."
+msgstr ""
+"Copia la partida de %s en un zip nou a backups/. El joc continua; s'espera que acabi un desament "
+"en curs."
+
+msgctxt "UI_PIT_SAVES_WORKING"
+msgid "Working..."
+msgstr "Treballant..."
+
+#. %s: the backup's file name, %s: its size
+msgctxt "UI_PIT_SAVES_DONE"
+msgid "Backup saved: %s (%s)"
+msgstr "Còpia desada: %s (%s)"
+
+msgctxt "UI_PIT_SAVES_BUSY"
+msgid "Save in progress - try again in a moment"
+msgstr "Desament en curs: torna-ho a provar d'aquí a un moment"
+
+#. %s: the reason, in English
+msgctxt "UI_PIT_SAVES_FAILED"
+msgid "Failed: %s"
+msgstr "Error: %s"
+
+msgctxt "UI_PIT_SAVES_LIST"
+msgid "Backups, newest first"
+msgstr "Còpies, de la més recent"
+
+msgctxt "UI_PIT_SAVES_EMPTY"
+msgid "No backups yet"
+msgstr "Encara no hi ha còpies"
+
+#. %d: how many
+msgctxt "UI_PIT_SAVES_MORE"
+msgid "%d older backups not shown"
+msgstr "%d còpies més antigues no mostrades"
+
+#. %u: files in the backup, %s: the zip's size
+msgctxt "UI_PIT_SAVES_FILES"
+msgid "%u files, %s"
+msgstr "%u fitxers, %s"
+
+msgctxt "UI_PIT_SAVES_DAMAGED"
+msgid "Damaged or unreadable"
+msgstr "Malmesa o il·legible"
+
+msgctxt "UI_PIT_SAVES_AUTO"
+msgid "Made before a restore"
+msgstr "Creada abans d'una restauració"
+
+msgctxt "UI_PIT_SAVES_STAGED_HERE"
+msgid "Staged: restored at the next start"
+msgstr "Programada: es restaura en el pròxim inici"
+
+msgctxt "UI_PIT_SAVES_RESTORE"
+msgid "Restore on Next Boot"
+msgstr "Restaura en el pròxim inici"
+
+msgctxt "UI_PIT_SAVES_RESTORE_DESC"
+msgid "Current save will be backed up automatically first. Restart game after staging to apply."
+msgstr ""
+"Primer es farà automàticament una còpia de la partida actual. Reinicia el joc després per "
+"aplicar-la."
+
+#. %s: the backup's file name
+msgctxt "UI_PIT_SAVES_RESTORE_ASK"
+msgid "Restore %s at the next start?"
+msgstr "Vols restaurar %s en el pròxim inici?"
+
+msgctxt "UI_PIT_SAVES_STAGED"
+msgid "Restore staged - restart game to apply"
+msgstr "Restauració programada: reinicia el joc per aplicar-la"
+
+msgctxt "UI_PIT_SAVES_DELETE"
+msgid "Delete Backup"
+msgstr "Esborra la còpia"
+
+msgctxt "UI_PIT_SAVES_DELETE_DESC"
+msgid "Removes this zip from backups/ for good."
+msgstr "Elimina aquest zip de backups/ per sempre."
+
+#. %s: the backup's file name
+msgctxt "UI_PIT_SAVES_DELETE_ASK"
+msgid "Delete %s?"
+msgstr "Vols esborrar %s?"
+
+msgctxt "UI_PIT_SAVES_DELETED"
+msgid "Backup deleted"
+msgstr "Còpia esborrada"
+
 msgctxt "UI_BOOT_TITLE"
 msgid "Starting up"
 msgstr ""
