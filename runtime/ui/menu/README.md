@@ -4,11 +4,11 @@ Pit Stop is the in-game menu (F1 or Start+Back). It shares setting definitions, 
 
 | File | What it is |
 |---|---|
-| `menu.cpp`, `menu.h` | Menu core: ImGui state, event queue, controller navigation, Vulkan back end and pages; no window system |
+| `menu.cpp`, `menu.h` | Menu core: ImGui state, event queue, controller navigation, Vulkan back end and pages; no window system. On the PS5 opening and closing asks the controller speaker for its chime |
 | `menu_notice.cpp`, `menu_notice.h` | `menu_notice`: a timed line at the top of the picture, menu open or not (missing controllers) |
 | `text_entry.cpp`, `text_entry.h` | The number pad of a software keyboard request for a number or a code (`sdk/swkbd/swkbd_sdl.c`): drawn in the overlay, worked with a controller, the mouse or the keys; `MKW_KEYPAD_TEST=<frame>` opens one to try it |
 | `menu_sdl.cpp` | Event adapter for the SDL3 window |
-| `settings_tabs.cpp`, `settings_tabs.h` | The settings tabs (bar and rows of each tab), shared by the menu and the start screen; the Controls tab starts with each player's controller and its battery while the game runs |
+| `settings_tabs.cpp`, `settings_tabs.h` | The settings tabs (bar and rows of each tab), shared by the menu and the start screen; the Controls tab starts with each player's controller and its battery while the game runs; on the PS5 it has the DualSense rows (haptics, their strength, sound-coupled haptics, controller speaker and its volume) |
 | `menu_look.cpp`, `menu_look.h` | Colours and sizes of the menu, and the fonts it shares with the start screen (embedded Roboto) |
 | `option_rows.cpp`, `option_rows.h` | Two-pane settings pages (and `opt_pit_row`: a Pit Stop row of a value that is no setting, with heading and paragraph rows, for `pit_mods.cpp`): rows of the `cfg.h` table on the left, description on the right (from SavageWindRecomp, MIT); their colours are the menu's unless a caller passes its own (`opt_look`); Pit Stop's focus and scrolling rows |
 | `net_page.cpp`, `net_page.h` | The Multiplayer tab: local wireless settings, status, invite code (copy, paste on desktop), players (ping, kick), close the room, the lobby's public rooms (`runtime/net/net_ui.h`) |

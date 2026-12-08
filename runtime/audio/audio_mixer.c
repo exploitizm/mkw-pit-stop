@@ -19,6 +19,7 @@
 
 #ifdef MKW_PS5_NATIVE
 #include "platform/ps5_audio.h"
+#include "platform/ps5_pad_speaker.h"
 #else
 #include <SDL3/SDL.h>
 #endif
@@ -228,6 +229,7 @@ int audio_output_channels(void) {
 
 static void output_open(Mixer *m, int rate) {
     m->ch = audio_output_channels();
+    ps5_pad_speaker_start();   // the DualSense speakers, on their own thread (with the sound off too: Pit Stop's chimes)
     const char *mode = cfg_get("MKW_AUDIO");
     if ((mode && !strcmp(mode, "none")) || cfg_get("MKW_AUDIO_OFF")) {
         rt_log("audio: MKW_AUDIO=none: mixing without a device");

@@ -36,6 +36,9 @@ extern "C" {
 #include "ui/menu/menu.h"
 #include "ui_text.h"
 #include "plugin/plugin.h"
+#ifdef MKW_PS5_NATIVE
+#include "platform/ps5_pad_speaker.h"
+#endif
 // host.h and vk.h pull in cpu.h, which is C only: the functions the menu needs from them, as declared there.
 void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void vk_queue_lock(void);
@@ -61,6 +64,9 @@ static int change_open(int want) {
         g_reset.store(1);
         input_menu(open);
         rt_log("menu: %s", open ? "open" : "closed");
+#ifdef MKW_PS5_NATIVE
+        ps5_pad_speaker_chime(open ? PS5_CHIME_OPEN : PS5_CHIME_CLOSE);   // an atomic store; the speaker's thread plays it
+#endif
     }
     plat_mutex_unlock(&open_lock);
     return open;

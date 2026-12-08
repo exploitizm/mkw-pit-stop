@@ -996,6 +996,64 @@ msgctxt "UI_MENU_RUMBLE_TRIGGERS_DESC"
 msgid "Vibrates the triggers of an Xbox controller too."
 msgstr "Xbox kumandasının tetiklerini de titretir."
 
+msgctxt "UI_MENU_PS5_HAPTICS"
+msgid "DualSense haptics"
+msgstr ""
+
+msgctxt "UI_MENU_PS5_HAPTICS_DESC"
+msgid ""
+"On: the controller's haptic actuators play the game's HD rumble. Classic rumble: the two emulated "
+"motors. Applies at the next start."
+msgstr ""
+
+msgctxt "UI_MENU_PS5_HAPTICS_CLASSIC"
+msgid "Classic rumble"
+msgstr ""
+
+msgctxt "UI_MENU_PS5_HAPTICS_GAIN"
+msgid "Haptics strength"
+msgstr ""
+
+msgctxt "UI_MENU_PS5_HAPTICS_GAIN_DESC"
+msgid "How hard the haptic actuators play the rumble. Strong effects round off instead of clipping."
+msgstr ""
+
+msgctxt "UI_MENU_PS5_HAPTICS_AUDIO"
+msgid "Sound-coupled haptics"
+msgstr ""
+
+msgctxt "UI_MENU_PS5_HAPTICS_AUDIO_DESC"
+msgid ""
+"Adds a light texture from the game's engine, road and impact sounds under the rumble. 0 turns it "
+"off."
+msgstr ""
+
+msgctxt "UI_MENU_PS5_PAD_SPEAKER"
+msgid "Controller speaker"
+msgstr ""
+
+msgctxt "UI_MENU_PS5_PAD_SPEAKER_DESC"
+msgid ""
+"Plays the Pit Stop chimes on the controller's speaker, or a copy of all the TV's sound, music "
+"included. Applies at the next start."
+msgstr ""
+
+msgctxt "UI_MENU_PS5_PAD_SPEAKER_CHIMES"
+msgid "Pit Stop chimes"
+msgstr ""
+
+msgctxt "UI_MENU_PS5_PAD_SPEAKER_TV"
+msgid "TV sound (mirrored)"
+msgstr ""
+
+msgctxt "UI_MENU_PS5_PAD_SPEAKER_VOL"
+msgid "Speaker volume"
+msgstr ""
+
+msgctxt "UI_MENU_PS5_PAD_SPEAKER_VOL_DESC"
+msgid "The controller speaker's volume."
+msgstr ""
+
 msgctxt "UI_MENU_KEYBOARD_PLAYER"
 msgid "Keyboard player"
 msgstr ""
