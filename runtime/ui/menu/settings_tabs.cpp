@@ -649,6 +649,7 @@ static void rows_general(void) {
 #ifndef MKW_PS5_NATIVE   // no Discord client on the console
     opt_toggle("MKW_DISCORD", UI_MENU_DISCORD, UI_MENU_DISCORD_DESC);   // core/presence/presence.c
 #endif
+    opt_toggle("MKW_TROPHIES", UI_MENU_TROPHIES, UI_MENU_TROPHIES_DESC);   // core/boot/mkw_trophies.c; probe stays in mkw.ini
 }
 
 static void tab_general(float scale) {

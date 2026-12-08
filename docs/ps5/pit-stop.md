@@ -117,6 +117,16 @@ cells from Controls.
   its player's colour (blue, red, green, pink), and one pad again goes back to dynamic. `probe` (an `mkw.ini` setting)
   steps player 1's bar through six colours for 0.8 s each at the start. Colours change from the light bar's own
   thread, only when they change and at most 29 times a second ([ps5_lightbar.c](../../runtime/platform/ps5_lightbar.c)).
+- Trophies (All Settings > Trophies, and a General row; T-044): `MKW_TROPHIES` on by default on the PS5 (off on the
+  desktop), at the next start. 18 trophies (Bronze to Platinum, one hidden), driven by events every game version shows
+  (a race finished under its standings, a cup's ending, a rally, free roam, time trial, split screen, Pit Stop, a mod),
+  saved in `<profile>/trophies.json`. Each unlock is the system's own notification banner with a grade badge, at most
+  one every 4 s, from the trophy engine's worker thread; where the system refuses one, the overlay's notice line. The
+  page shows the completion, each grade's count and each trophy's state, progress and unlock date; a hidden one says
+  "Hidden trophy" until it unlocks. `probe` (an `mkw.ini` setting) sends four test banners 2 s after start, one per icon
+  form (`file://` badge, plain path, system icon, none), and keeps no file
+  ([runtime/trophies](../../runtime/trophies/README.md), [mkw_trophies.c](../../runtime/core/boot/mkw_trophies.c),
+  [pit_trophies.cpp](../../runtime/ui/menu/pit_trophies.cpp)).
 
 ## Acceptance checks
 

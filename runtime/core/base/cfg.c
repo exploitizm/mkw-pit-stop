@@ -42,6 +42,11 @@ static int save_ok = 1;                         // the last cfg_save_to wrote (o
 #else
 #define REPLAY_PAR_DEFAULT "0"
 #endif
+#ifdef __PROSPERO__
+#define TROPHIES_DEFAULT "1"   // the console's banners (core/boot/mkw_trophies.c); elsewhere asked for
+#else
+#define TROPHIES_DEFAULT "0"
+#endif
 #define LIVE 1
 #define RESTART 0
 #define S(k, sec, d, v, l) {{k, d, v, l}, sec}
@@ -146,7 +151,10 @@ static const CfgRow rows[] = {
     S("MENU_LANG", "language", "", "en|ja|fr|de|it|es|nl|pt|pt-BR|ru|zh-Hans|zh-Hant|ko|es-419|ca|gl|eu|pl|tr|uk|th", LIVE),
     S("UPDATE_CHECK", "launcher", "1", "0|1", LIVE),
     S("START_SCREEN", "launcher", "auto", "auto|always|skip", LIVE),   // ui/launcher/launcher.cpp console_start
-    S("DISCORD", "launcher", "0", "0|1", LIVE),   // Discord Rich Presence (core/presence): off by default, the player's friends see it
+    S("DISCORD", "launcher", "0", "0|1", LIVE),
+    // trophies (core/boot/mkw_trophies.c, runtime/trophies): on by default on the PS5; probe (mkw.ini only) shows a
+    // test banner per icon form instead and keeps no file
+    S("TROPHIES", "launcher", TROPHIES_DEFAULT, "0|1|probe", RESTART),   // Discord Rich Presence (core/presence): off by default, the player's friends see it
     S("MODS", "launcher", "", NULL, RESTART),   // the Mods page's enabled mods, comma-separated in load order; not a menu row
     S("MODS_ACK", "launcher", "0", "0|1", LIVE),   // the player ticked the Mods page's "I understand" once
     S("MODS_PLAYED", "launcher", "", NULL, LIVE),   // the mods of the last start: a new set backs the save up first (launcher)

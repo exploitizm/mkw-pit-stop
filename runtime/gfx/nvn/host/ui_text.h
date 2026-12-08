@@ -357,6 +357,11 @@ typedef enum {
     UI_PIT_GB_VERSION, UI_PIT_GB_VARIANTS, UI_PIT_GB_MANUAL, UI_PIT_GB_NO_ROMFS, UI_PIT_GB_FULL,
     UI_PIT_GB_SEARCH_DESC, UI_PIT_GB_SORT, UI_PIT_GB_SORT_DESC, UI_PIT_GB_INSTALL_DESC, UI_PIT_GB_DESCRIPTION,
     UI_PIT_GB_LOCKED,
+    // Pit Stop's Trophies page (ui/menu/pit_trophies.cpp): SUMMARY "%d ... %d ... %d" (unlocked, total, percent),
+    // UNLOCKED_AT "... %s" (a date and time); the General row that turns trophies on (core/boot/mkw_trophies.c)
+    UI_PIT_TROPHIES, UI_PIT_TROPHIES_DESC, UI_PIT_TROPHIES_OFF, UI_PIT_TROPHIES_SUMMARY, UI_PIT_TROPHY_BRONZE,
+    UI_PIT_TROPHY_SILVER, UI_PIT_TROPHY_GOLD, UI_PIT_TROPHY_PLATINUM, UI_PIT_TROPHY_UNLOCKED, UI_PIT_TROPHY_LOCKED,
+    UI_PIT_TROPHY_UNLOCKED_AT, UI_PIT_TROPHY_HIDDEN, UI_PIT_TROPHY_HIDDEN_DESC, UI_MENU_TROPHIES, UI_MENU_TROPHIES_DESC,
     // Boot screen (ui/menu/boot_screen.cpp): its heading, one row per boot task, the rows' states, the files the RomFS
     // index has found ("%s files", the count with thousands separators) and the footer ("%d s": seconds since start)
     UI_BOOT_TITLE, UI_BOOT_CODE, UI_BOOT_SHADERS, UI_BOOT_FILES, UI_BOOT_GAME,

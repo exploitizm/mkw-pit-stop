@@ -3712,6 +3712,68 @@ msgctxt "UI_PIT_GB_LOCKED"
 msgid "MKW_MODS is set in the environment: the list cannot change here"
 msgstr ""
 
+msgctxt "UI_PIT_TROPHIES"
+msgid "Trophies"
+msgstr "奖杯"
+
+msgctxt "UI_PIT_TROPHIES_DESC"
+msgid "The trophies you have earned, the ones still to win and how far along you are."
+msgstr "你已获得的奖杯、尚未获得的奖杯以及你的进度。"
+
+msgctxt "UI_PIT_TROPHIES_OFF"
+msgid "Trophies are off. Turn them on under General; they start with the next launch."
+msgstr "奖杯已关闭。请在“常规”中开启，下次启动时生效。"
+
+msgctxt "UI_PIT_TROPHIES_SUMMARY"
+msgid "%d of %d unlocked (%d%%)"
+msgstr "已解锁 %d / %d（%d%%）"
+
+msgctxt "UI_PIT_TROPHY_BRONZE"
+msgid "Bronze"
+msgstr "铜"
+
+msgctxt "UI_PIT_TROPHY_SILVER"
+msgid "Silver"
+msgstr "银"
+
+msgctxt "UI_PIT_TROPHY_GOLD"
+msgid "Gold"
+msgstr "金"
+
+msgctxt "UI_PIT_TROPHY_PLATINUM"
+msgid "Platinum"
+msgstr "白金"
+
+msgctxt "UI_PIT_TROPHY_UNLOCKED"
+msgid "Unlocked"
+msgstr "已解锁"
+
+msgctxt "UI_PIT_TROPHY_LOCKED"
+msgid "Locked"
+msgstr "未解锁"
+
+msgctxt "UI_PIT_TROPHY_UNLOCKED_AT"
+msgid "Unlocked on %s"
+msgstr "解锁时间：%s"
+
+msgctxt "UI_PIT_TROPHY_HIDDEN"
+msgid "Hidden trophy"
+msgstr "隐藏奖杯"
+
+msgctxt "UI_PIT_TROPHY_HIDDEN_DESC"
+msgid "Keep playing to find out what this one asks."
+msgstr "继续游戏，揭晓这个奖杯的条件。"
+
+msgctxt "UI_MENU_TROPHIES"
+msgid "Trophies"
+msgstr "奖杯"
+
+msgctxt "UI_MENU_TROPHIES_DESC"
+msgid ""
+"Earn trophies for your races, cups and rallies; each one you unlock shows a notification. Pit "
+"Stop > Trophies lists them."
+msgstr "在比赛、杯赛和拉力赛中赢取奖杯；每解锁一个都会显示通知。在 Pit Stop > 奖杯 中查看全部。"
+
 msgctxt "UI_BOOT_TITLE"
 msgid "Starting up"
 msgstr ""

@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include "host.h"
+#include "mkw_trophies.h"
 #include "version.h"
 
 #define SLOT_ENTER 10
@@ -44,6 +45,11 @@ static void node_start(Cpu *c, int k) {
     else if (role == RT_RACE_CHAT) in_race = free_armed, free_armed = armed = 0;
     if (!strcmp(e->name, "TitleMenuMain")) ov_title_menu();   // split screen's player count starts over (game.c)
     if (in_race != was) rt_log("race: %s at the start of %s", in_race ? "in a race" : "out of the race", e->name);
+    // the trophies (mkw_trophies.c): a race that began, one finished under its standings (a quit leaves by another
+    // node), free roam begun; atomics only
+    if (in_race && !was && role == RT_RACE_CHAT) mkw_trophies_free_roam();
+    else if (in_race && !was) mkw_trophies_race_start(time_trial);
+    else if (was && !in_race && role == RT_RACE_CHAT) mkw_trophies_race_finish();
     rt_call(c, orig[k], 8, c->x[0], c->x[1], c->x[2], c->x[3], c->x[4], c->x[5], c->x[6], c->x[7]);
 }
 

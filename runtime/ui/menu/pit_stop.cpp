@@ -7,11 +7,13 @@
 #include "ui/menu/option_rows.h"
 #include "ui/menu/pit_gb.h"
 #include "ui/menu/pit_mods.h"
+#include "ui/menu/pit_trophies.h"
 #include "ui/menu/settings_tabs.h"
 
 extern "C" {
 #include "cfg.h"
 #include "input_map.h"
+#include "mkw_trophies.h"
 #include "platform/platform.h"
 #include "ui/glyphs/glyphs.h"
 }
@@ -25,6 +27,7 @@ enum { HOME, ALL, DISPLAY, GRAPHICS, CONTROLS, AUDIO, GENERAL, ADVANCED, HACKS, 
        PAD_BINDS, KEY_BINDS, QUIT, RESET, RESET_BINDS, CAPTURE,
        MOD,   // a mod's pages (pit_mods.cpp: its own stack of screens, each with its own cursor)
        GB,    // the Mods page: installed mods and GameBanana (pit_gb.cpp: its own stack of screens)
+       TROPHIES,   // the trophies of runtime/trophies (pit_trophies.cpp)
        PAGE_COUNT };
 
 struct Category { int tab; UiTextId title, description; };
@@ -68,6 +71,7 @@ void pit_open(void) {
     pit = {};
     pit.pad_prompts = input_last_device() == INPUT_DEVICE_PAD;
     binds_pit_cancel();
+    mkw_trophies_pit_stop();   // the Pit Crew trophy (core/boot/mkw_trophies.c)
 }
 
 static int stick_direction(int previous, int32_t x, int32_t y) {
@@ -182,6 +186,7 @@ static const char *screen_title(int page) {
     case RESET_BINDS: return menu_text(UI_PIT_BIND_RESET_ASK);
     case MOD: return pit_mods_title();
     case GB: return pit_gb_title();
+    case TROPHIES: return pit_trophies_title();
     default: return "";
     }
 }
@@ -262,6 +267,9 @@ static void heading(const Geometry &g, int screen) {
                          screen == MOD && *pit_mods_parent() ? pit_mods_parent() :
                          screen == GB && *pit_gb_parent() ? pit_gb_parent() : menu_text(UI_PIT_ALL);
     dl->AddText(font, 23 * s, ImVec2(g.left, g.top + 109 * s), kPitIce, parent);
+    char summary[320];
+    if (screen == TROPHIES && pit_trophies_summary(summary, sizeof summary))   // between the parent and the list
+        text_fit(dl, ImVec2(g.left, g.top + 139 * s), g.right - g.left, 22 * s, kPitWhite, summary, font);
 }
 
 static void help_panel(const Geometry &g, const OptPitDetail &detail) {
@@ -375,6 +383,10 @@ static PitResult draw_rows(int screen) {
             pit_gb_open();
             go(GB);
         }
+        if (action(UI_PIT_TROPHIES, UI_PIT_TROPHIES_DESC, true)) {   // pit_trophies.cpp
+            pit.pages[TROPHIES] = {};
+            go(TROPHIES);
+        }
         {   // the mods' pages (their overlay tabs, their Options pages), registered through the "ui" extension
             PitModEntry mods[8];
             int n = pit_mods_entries(mods, 8);
@@ -398,6 +410,9 @@ static PitResult draw_rows(int screen) {
             input_capture_key(1, nullptr);
             go(CAPTURE);
         }
+        break;
+    case TROPHIES:
+        pit_trophies_rows();
         break;
     case QUIT:
         if (action(UI_PIT_QUIT_CANCEL, UI_PIT_KEPT)) back();

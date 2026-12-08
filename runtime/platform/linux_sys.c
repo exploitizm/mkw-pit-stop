@@ -174,8 +174,11 @@ int plat_stderr_path(char *out, size_t cap) {
 void pgo_exit(void) __attribute__((weak));   // core/diag/pgo.c: an instrumented build's counters, which _exit skips
 
 void rt_log_flush(void) __attribute__((weak));   // core/boot/main.c: the log lines still queued for the log thread
+void mkw_trophies_shutdown(void) __attribute__((weak));   // core/boot/mkw_trophies.c
 
 void plat_exit(int code) {
+    // the last progress written (core/boot/mkw_trophies.c); clean ends only: an unlock is on disk already
+    if (mkw_trophies_shutdown && code == 0) mkw_trophies_shutdown();
     if (rt_log_flush) rt_log_flush();
     // Clean ends only: a crash (main.c's handler, 71) or rt_fatal (1) would write from a signal handler, where the
     // profile runtime's stdio is unsafe, and leave a partial profile that a merge of *.profraw takes in unnoticed.
