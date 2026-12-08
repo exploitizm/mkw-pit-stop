@@ -3741,6 +3741,68 @@ msgctxt "UI_PIT_GB_LOCKED"
 msgid "MKW_MODS is set in the environment: the list cannot change here"
 msgstr ""
 
+msgctxt "UI_PIT_TROPHIES"
+msgid "Trophies"
+msgstr "トロフィー"
+
+msgctxt "UI_PIT_TROPHIES_DESC"
+msgid "The trophies you have earned, the ones still to win and how far along you are."
+msgstr "獲得したトロフィー、まだ獲得していないトロフィー、そして進み具合。"
+
+msgctxt "UI_PIT_TROPHIES_OFF"
+msgid "Trophies are off. Turn them on under General; they start with the next launch."
+msgstr "トロフィーはオフです。「一般」でオンにすると、次回の起動から有効になります。"
+
+msgctxt "UI_PIT_TROPHIES_SUMMARY"
+msgid "%d of %d unlocked (%d%%)"
+msgstr "%d / %d 獲得（%d%%）"
+
+msgctxt "UI_PIT_TROPHY_BRONZE"
+msgid "Bronze"
+msgstr "ブロンズ"
+
+msgctxt "UI_PIT_TROPHY_SILVER"
+msgid "Silver"
+msgstr "シルバー"
+
+msgctxt "UI_PIT_TROPHY_GOLD"
+msgid "Gold"
+msgstr "ゴールド"
+
+msgctxt "UI_PIT_TROPHY_PLATINUM"
+msgid "Platinum"
+msgstr "プラチナ"
+
+msgctxt "UI_PIT_TROPHY_UNLOCKED"
+msgid "Unlocked"
+msgstr "獲得済み"
+
+msgctxt "UI_PIT_TROPHY_LOCKED"
+msgid "Locked"
+msgstr "未獲得"
+
+msgctxt "UI_PIT_TROPHY_UNLOCKED_AT"
+msgid "Unlocked on %s"
+msgstr "獲得日時：%s"
+
+msgctxt "UI_PIT_TROPHY_HIDDEN"
+msgid "Hidden trophy"
+msgstr "シークレットトロフィー"
+
+msgctxt "UI_PIT_TROPHY_HIDDEN_DESC"
+msgid "Keep playing to find out what this one asks."
+msgstr "プレイを続けると、このトロフィーの条件がわかります。"
+
+msgctxt "UI_MENU_TROPHIES"
+msgid "Trophies"
+msgstr "トロフィー"
+
+msgctxt "UI_MENU_TROPHIES_DESC"
+msgid ""
+"Earn trophies for your races, cups and rallies; each one you unlock shows a notification. Pit "
+"Stop > Trophies lists them."
+msgstr "レース、カップ、ラリーでトロフィーを獲得できます。獲得するたびに通知が表示されます。一覧はピットストップ > トロフィーで確認できます。"
+
 msgctxt "UI_PIT_SAVES"
 msgid "Save Backups"
 msgstr "セーブのバックアップ"

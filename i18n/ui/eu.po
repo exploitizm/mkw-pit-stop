@@ -3903,6 +3903,70 @@ msgctxt "UI_PIT_GB_LOCKED"
 msgid "MKW_MODS is set in the environment: the list cannot change here"
 msgstr ""
 
+msgctxt "UI_PIT_TROPHIES"
+msgid "Trophies"
+msgstr "Trofeoak"
+
+msgctxt "UI_PIT_TROPHIES_DESC"
+msgid "The trophies you have earned, the ones still to win and how far along you are."
+msgstr "Lortu dituzun trofeoak, irabazteko falta zaizkizunak eta zenbat aurreratu duzun."
+
+msgctxt "UI_PIT_TROPHIES_OFF"
+msgid "Trophies are off. Turn them on under General; they start with the next launch."
+msgstr "Trofeoak desaktibatuta daude. Aktibatu Orokorra atalean; hurrengo abiaraztean hasiko dira."
+
+msgctxt "UI_PIT_TROPHIES_SUMMARY"
+msgid "%d of %d unlocked (%d%%)"
+msgstr "%d / %d desblokeatuta (%d%%)"
+
+msgctxt "UI_PIT_TROPHY_BRONZE"
+msgid "Bronze"
+msgstr "Brontzea"
+
+msgctxt "UI_PIT_TROPHY_SILVER"
+msgid "Silver"
+msgstr "Zilarra"
+
+msgctxt "UI_PIT_TROPHY_GOLD"
+msgid "Gold"
+msgstr "Urrea"
+
+msgctxt "UI_PIT_TROPHY_PLATINUM"
+msgid "Platinum"
+msgstr "Platinoa"
+
+msgctxt "UI_PIT_TROPHY_UNLOCKED"
+msgid "Unlocked"
+msgstr "Desblokeatuta"
+
+msgctxt "UI_PIT_TROPHY_LOCKED"
+msgid "Locked"
+msgstr "Blokeatuta"
+
+msgctxt "UI_PIT_TROPHY_UNLOCKED_AT"
+msgid "Unlocked on %s"
+msgstr "Desblokeatua: %s"
+
+msgctxt "UI_PIT_TROPHY_HIDDEN"
+msgid "Hidden trophy"
+msgstr "Trofeo ezkutua"
+
+msgctxt "UI_PIT_TROPHY_HIDDEN_DESC"
+msgid "Keep playing to find out what this one asks."
+msgstr "Jarraitu jokatzen honek zer eskatzen duen jakiteko."
+
+msgctxt "UI_MENU_TROPHIES"
+msgid "Trophies"
+msgstr "Trofeoak"
+
+msgctxt "UI_MENU_TROPHIES_DESC"
+msgid ""
+"Earn trophies for your races, cups and rallies; each one you unlock shows a notification. Pit "
+"Stop > Trophies lists them."
+msgstr ""
+"Irabazi trofeoak lasterketa, kopa eta rallyetan; desblokeatzen duzun bakoitzak jakinarazpen bat "
+"erakusten du. Pit Stop > Trofeoak atalean daude."
+
 msgctxt "UI_PIT_SAVES"
 msgid "Save Backups"
 msgstr "Gordetako partiden babeskopiak"

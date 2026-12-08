@@ -3830,6 +3830,70 @@ msgctxt "UI_PIT_GB_LOCKED"
 msgid "MKW_MODS is set in the environment: the list cannot change here"
 msgstr ""
 
+msgctxt "UI_PIT_TROPHIES"
+msgid "Trophies"
+msgstr "ถ้วยรางวัล"
+
+msgctxt "UI_PIT_TROPHIES_DESC"
+msgid "The trophies you have earned, the ones still to win and how far along you are."
+msgstr "ถ้วยรางวัลที่คุณได้รับ ถ้วยรางวัลที่ยังเหลือ และความคืบหน้าของคุณ"
+
+msgctxt "UI_PIT_TROPHIES_OFF"
+msgid "Trophies are off. Turn them on under General; they start with the next launch."
+msgstr "ถ้วยรางวัลปิดอยู่ เปิดได้ที่ทั่วไป จะเริ่มทำงานในการเปิดครั้งถัดไป"
+
+msgctxt "UI_PIT_TROPHIES_SUMMARY"
+msgid "%d of %d unlocked (%d%%)"
+msgstr "ปลดล็อกแล้ว %d จาก %d (%d%%)"
+
+msgctxt "UI_PIT_TROPHY_BRONZE"
+msgid "Bronze"
+msgstr "ทองแดง"
+
+msgctxt "UI_PIT_TROPHY_SILVER"
+msgid "Silver"
+msgstr "เงิน"
+
+msgctxt "UI_PIT_TROPHY_GOLD"
+msgid "Gold"
+msgstr "ทอง"
+
+msgctxt "UI_PIT_TROPHY_PLATINUM"
+msgid "Platinum"
+msgstr "แพลทินัม"
+
+msgctxt "UI_PIT_TROPHY_UNLOCKED"
+msgid "Unlocked"
+msgstr "ปลดล็อกแล้ว"
+
+msgctxt "UI_PIT_TROPHY_LOCKED"
+msgid "Locked"
+msgstr "ยังล็อกอยู่"
+
+msgctxt "UI_PIT_TROPHY_UNLOCKED_AT"
+msgid "Unlocked on %s"
+msgstr "ปลดล็อกเมื่อ %s"
+
+msgctxt "UI_PIT_TROPHY_HIDDEN"
+msgid "Hidden trophy"
+msgstr "ถ้วยรางวัลลับ"
+
+msgctxt "UI_PIT_TROPHY_HIDDEN_DESC"
+msgid "Keep playing to find out what this one asks."
+msgstr "เล่นต่อไปเพื่อดูว่าถ้วยรางวัลนี้ต้องทำอะไร"
+
+msgctxt "UI_MENU_TROPHIES"
+msgid "Trophies"
+msgstr "ถ้วยรางวัล"
+
+msgctxt "UI_MENU_TROPHIES_DESC"
+msgid ""
+"Earn trophies for your races, cups and rallies; each one you unlock shows a notification. Pit "
+"Stop > Trophies lists them."
+msgstr ""
+"รับถ้วยรางวัลจากการแข่ง คัพ และแรลลี่ ทุกครั้งที่ปลดล็อกจะมีการแจ้งเตือน ดูรายการได้ที่ Pit Stop "
+"> ถ้วยรางวัล"
+
 msgctxt "UI_PIT_SAVES"
 msgid "Save Backups"
 msgstr "สำรองเซฟ"

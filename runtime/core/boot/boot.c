@@ -19,6 +19,7 @@
 #include "platform/platform.h"
 #include "ui/menu/boot_screen.h"
 #include "plugin.h"
+#include "mkw_trophies.h"
 #include "presence.h"
 #include "save_backup.h"
 #include "version.h"
@@ -410,6 +411,7 @@ void rt_boot(void) {
     check_npdm();
     boot_screen_start();
     presence_start();   // core/presence: Discord Rich Presence, on a thread of its own
+    mkw_trophies_start();   // MKW_TROPHIES: the save read and the trophy worker started (mkw_trophies.c)
     if (!rt_config()->shot) vk_pipeline_async_enable();   // a --shot image must not depend on build timing
     boot_screen_task(BOOT_TASK_FILES, BOOT_TASK_RUNNING);
     if (!plat_thread_new(romfs_index_main, NULL, "romfs index")) fs_init();

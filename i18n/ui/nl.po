@@ -3889,6 +3889,70 @@ msgctxt "UI_PIT_GB_LOCKED"
 msgid "MKW_MODS is set in the environment: the list cannot change here"
 msgstr ""
 
+msgctxt "UI_PIT_TROPHIES"
+msgid "Trophies"
+msgstr "Trofeeën"
+
+msgctxt "UI_PIT_TROPHIES_DESC"
+msgid "The trophies you have earned, the ones still to win and how far along you are."
+msgstr "De trofeeën die je hebt verdiend, de trofeeën die nog te winnen zijn en hoe ver je bent."
+
+msgctxt "UI_PIT_TROPHIES_OFF"
+msgid "Trophies are off. Turn them on under General; they start with the next launch."
+msgstr "Trofeeën staan uit. Zet ze aan bij Algemeen; ze starten bij de volgende keer opstarten."
+
+msgctxt "UI_PIT_TROPHIES_SUMMARY"
+msgid "%d of %d unlocked (%d%%)"
+msgstr "%d van %d ontgrendeld (%d%%)"
+
+msgctxt "UI_PIT_TROPHY_BRONZE"
+msgid "Bronze"
+msgstr "Brons"
+
+msgctxt "UI_PIT_TROPHY_SILVER"
+msgid "Silver"
+msgstr "Zilver"
+
+msgctxt "UI_PIT_TROPHY_GOLD"
+msgid "Gold"
+msgstr "Goud"
+
+msgctxt "UI_PIT_TROPHY_PLATINUM"
+msgid "Platinum"
+msgstr "Platina"
+
+msgctxt "UI_PIT_TROPHY_UNLOCKED"
+msgid "Unlocked"
+msgstr "Ontgrendeld"
+
+msgctxt "UI_PIT_TROPHY_LOCKED"
+msgid "Locked"
+msgstr "Vergrendeld"
+
+msgctxt "UI_PIT_TROPHY_UNLOCKED_AT"
+msgid "Unlocked on %s"
+msgstr "Ontgrendeld op %s"
+
+msgctxt "UI_PIT_TROPHY_HIDDEN"
+msgid "Hidden trophy"
+msgstr "Verborgen trofee"
+
+msgctxt "UI_PIT_TROPHY_HIDDEN_DESC"
+msgid "Keep playing to find out what this one asks."
+msgstr "Blijf spelen om te ontdekken wat deze vraagt."
+
+msgctxt "UI_MENU_TROPHIES"
+msgid "Trophies"
+msgstr "Trofeeën"
+
+msgctxt "UI_MENU_TROPHIES_DESC"
+msgid ""
+"Earn trophies for your races, cups and rallies; each one you unlock shows a notification. Pit "
+"Stop > Trophies lists them."
+msgstr ""
+"Verdien trofeeën met je races, cups en rally's; elke ontgrendelde trofee toont een melding. Pit "
+"Stop > Trofeeën toont ze."
+
 msgctxt "UI_PIT_SAVES"
 msgid "Save Backups"
 msgstr "Back-ups van opslag"

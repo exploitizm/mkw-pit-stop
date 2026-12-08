@@ -163,10 +163,12 @@ void rt_log_flush(void) __attribute__((weak));   // core/boot/main.c: the log li
 void pgo_exit(void) __attribute__((weak));
 void ps5_lightbar_shutdown(void);   // ps5_lightbar.c
 void ps5_triggers_shutdown(void);   // ps5_triggers.c   // core/diag/pgo.c: an instrumented build's counters (--pgo-gen-runtime)
+void mkw_trophies_shutdown(void) __attribute__((weak));   // core/boot/mkw_trophies.c
 
 _Noreturn void plat_exit(int code) {
     ps5_triggers_shutdown();   // the pads' triggers back to no resistance (ps5_triggers.c)
     ps5_lightbar_shutdown();   // the bars back to the players' colours (ps5_lightbar.c)
+    if (mkw_trophies_shutdown && code == 0) mkw_trophies_shutdown();   // progress written (mkw_trophies.c)
     if (pgo_exit && code == 0) pgo_exit();   // before the flush: its "wrote" line goes out with the rest
     if (rt_log_flush) rt_log_flush();
     fflush(stdout);

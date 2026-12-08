@@ -20,6 +20,7 @@ behind that code was seen there, not in MKW.
 | [platform/](platform/README.md) | Operating system layer: `linux.c`, `win32.c` |
 | [plugin/](plugin/README.md) | Native plugins of the enabled mods and the API they get (`mkw_plugin.h`) |
 | [gamebanana/](gamebanana/README.md) | Pit Stop's GameBanana browser: apiv11 client, zip checks and RomFS installer, `MKW_MODS` list, worker thread, per-platform HTTPS |
+| [trophies/](trophies/README.md) | A game-agnostic trophy engine (catalogue, unlocks, auto-Platinum, JSON save, worker thread), grade badges and the PS5's system notification backend |
 | [ui/](ui/README.md) | Menu and overlay (Dear ImGui) |
 | [shaders/](shaders/README.md) | The runtime's own shaders (ASTC, FSR 1) |
 | [probes/](probes/README.md) | Self-tests per subsystem |
