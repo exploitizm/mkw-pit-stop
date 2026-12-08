@@ -10,12 +10,17 @@
 #define _GNU_SOURCE
 #include <pthread.h>
 #include <stdatomic.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/time.h>
 
 #include "ps5_trophy_notify.h"
 #include "trophy_engine.h"
@@ -47,6 +52,34 @@ int sceKernelSendNotificationRequest(int device, Ps5NotificationRequest *request
     kernel_calls++;
     return kernel_rc;
 }
+
+// ---- the stubbed libSceNotification call: each payload kept, and written to <dir>/rich-<n>.json for the Python side.
+// Built with -DT_NO_RICH (and without PS5_TROPHY_RICH) there is none, as in a PS5 title (console, 08/12/2026)
+#ifndef T_NO_RICH
+static char rich_payload[8192];
+static int rich_user, rich_logged;
+static _Atomic int rich_calls, rich_rc;
+int sceNotificationSend(int user_id, bool logged, const char *payload) {
+    pthread_mutex_lock(&kernel_lock);
+    snprintf(rich_payload, sizeof rich_payload, "%s", payload);
+    rich_user = user_id, rich_logged = logged;
+    static int files;   // never reset, unlike rich_calls: rich-1.json is always the second payload (the escapes)
+    char path[512];
+    snprintf(path, sizeof path, "%s/rich-%d.json", dir, files++);
+    FILE *f = fopen(path, "wb");
+    if (f) fputs(payload, f), fclose(f);
+    pthread_mutex_unlock(&kernel_lock);
+    rich_calls++;
+    return rich_rc;
+}
+
+static int has(const char *needle) {
+    pthread_mutex_lock(&kernel_lock);
+    int r = strstr(rich_payload, needle) != NULL;
+    pthread_mutex_unlock(&kernel_lock);
+    return r;
+}
+#endif
 
 // ---- notifications seen
 static pthread_mutex_t seen_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -390,7 +423,9 @@ static int fallback(void *ctx, const TrophySet *set, const TrophyDef *def, const
 static void test_ps5(void) {
     char icons[512];
     snprintf(icons, sizeof icons, "%s/icons/sub", dir);
-    Ps5TrophyNotifyConfig cfg = {icons, PS5_TROPHY_ICON_FILE_URI, fallback, NULL};
+    // the kernel's request alone (PS5_TROPHY_TOAST_KERNEL); the rich toast is test_ps5_rich's
+    Ps5TrophyNotifyConfig cfg = {icons, PS5_TROPHY_ICON_FILE_URI, fallback, NULL, PS5_TROPHY_TOAST_KERNEL, NULL, NULL,
+                                 0, NULL, PS5_TROPHY_LOOK_TOAST};
     ps5_trophy_notify_setup(&cfg);
     char p[600];
     snprintf(p, sizeof p, "%s/gold.png", icons);
@@ -427,7 +462,8 @@ static void test_ps5(void) {
     CHECK(last_req.use_icon_image_uri == 0, "no icon: flag 0");
     // a badge folder that cannot be made: the system's icon instead of a path to nothing
     snprintf(p, sizeof p, "%s/persist.json/icons", dir);   // under a file
-    Ps5TrophyNotifyConfig nowhere = {p, PS5_TROPHY_ICON_FILE_URI, NULL, NULL};
+    Ps5TrophyNotifyConfig nowhere = {p, PS5_TROPHY_ICON_FILE_URI, NULL, NULL, PS5_TROPHY_TOAST_KERNEL, NULL, NULL,
+                                 0, NULL, PS5_TROPHY_LOOK_TOAST};
     ps5_trophy_notify_setup(&nowhere);
     ps5_trophy_notify(NULL, &SET, &DEFS[0], &st);
     CHECK(!ps5_trophy_badges() && !strncmp(last_req.icon_uri, "cxml://", 7), "no badges: system icon (%s)",
@@ -452,9 +488,247 @@ static void test_ps5(void) {
     trophy_engine_shutdown();
 }
 
+static int logged_lines;
+static char last_line[256];
+static void backend_log(const char *line) {
+    logged_lines++;
+    snprintf(last_line, sizeof last_line, "%s", line);
+}
+
+#ifdef T_NO_RICH
+// ---- the companion (tools/ps5/trophy_companion.c, run by test_trophies.py on a loopback port)
+
+static int companion_records(const char *path) {   // lines the companion's stub wrote: one per sceNotificationSend
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    int n = 0, ch;
+    while ((ch = fgetc(f)) != EOF) n += ch == '\n';
+    fclose(f);
+    return n;
+}
+
+// The running companion: every toast goes there (none to the kernel), a refusal falls back once and latches, the
+// probe's five forms, and the engine's worker driving it
+static void test_companion(int port, const char *records) {
+    char icons[512], ping[64];
+    snprintf(icons, sizeof icons, "%s/icons/sub", dir);
+    Ps5TrophyNotifyConfig cfg = {icons, PS5_TROPHY_ICON_PATH, fallback, NULL, PS5_TROPHY_TOAST_RICH, NULL, backend_log,
+                                 (uint16_t)port, NULL, PS5_TROPHY_LOOK_TOAST};
+    ps5_trophy_notify_setup(&cfg);
+    CHECK(ps5_trophy_companion_ping(ping, sizeof ping) && !strcmp(ping, "ok trophy-companion 1"), "ping: %s", ping);
+    TrophyState st = {1, 1, 1765000000};
+    kernel_rc = 0, kernel_calls = 0, fallback_calls = 0, logged_lines = 0;
+    int base = companion_records(records);
+    int rc = ps5_trophy_notify(NULL, &SET, &DEFS[2], &st);
+    CHECK(rc == 0 && kernel_calls == 0 && companion_records(records) == base + 1, "via the companion (%d %d)",
+          (int)kernel_calls, companion_records(records) - base);
+    CHECK(logged_lines == 1 && strstr(last_line, "shows the toasts"), "companion logged: %s", last_line);
+    for (int i = 0; i < PS5_TROPHY_PROBES; i++) {
+        char what[64];
+        rc = ps5_trophy_probe(i, what, sizeof what);
+        CHECK(rc == 0, "probe %d (%s) through the companion: %#x", i, what, (unsigned)rc);
+    }
+    CHECK(companion_records(records) == base + 1 + PS5_TROPHY_PROBES, "probe toasts recorded");
+    // the system refuses (the stub refuses a title "refuse-me"): the kernel's toast, logged, and latched
+    static const TrophyDef refuse = {"r", TROPHY_BRONZE, "refuse-me", "", 1, 0, NULL};
+    base = companion_records(records);
+    rc = ps5_trophy_notify(NULL, &SET, &refuse, &st);
+    CHECK(rc == 0 && kernel_calls == 1 && strstr(last_line, "0x80020001"), "refused: kernel (%d) %s",
+          (int)kernel_calls, last_line);
+    ps5_trophy_notify(NULL, &SET, &DEFS[0], &st);
+    CHECK(kernel_calls == 2 && companion_records(records) == base + 1, "latched after a refusal (%d %d)",
+          (int)kernel_calls, companion_records(records) - base);
+    // the engine's worker, a fresh setup (latch cleared)
+    ps5_trophy_notify_setup(&cfg);
+    TrophyOptions o = {0, 0, 0, 5};
+    trophy_engine_configure(&o);
+    base = companion_records(records), kernel_calls = 0;
+    CHECK(trophy_engine_init(&SET, NULL, ps5_trophy_notify, NULL), "init with the companion");
+    trophy_unlock("first");
+    for (int i = 0; i < 400 && companion_records(records) < base + 1; i++) wait_ms(5);
+    CHECK(companion_records(records) == base + 1 && kernel_calls == 0, "engine -> companion (%d)",
+          companion_records(records) - base);
+    trophy_engine_shutdown();
+}
+
+// A one-connection listener that answers "rc 0x00000000", started after the first toast found nothing listening
+static int fake_fd = -1, fake_got;
+static void *fake_companion(void *arg) {
+    (void)arg;
+    int c = accept(fake_fd, NULL, NULL);
+    if (c >= 0) {
+        char buf[8192];
+        size_t n = 0;
+        for (ssize_t r; n + 1 < sizeof buf && (r = recv(c, buf + n, sizeof buf - 1 - n, 0)) > 0;) {
+            n += (size_t)r, buf[n] = 0;
+            if (strchr(buf, '\n')) break;   // the line comes in several sends
+        }
+        fake_got = n > 7 && !strncmp(buf, "toast {", 7);
+        send(c, "rc 0x00000000\n", 14, 0);
+        close(c);
+    }
+    return NULL;
+}
+
+// No companion listening: the kernel's toast, logged once, not latched (one that starts later gets the next toast)
+static void test_companion_absent(int port) {
+    char icons[512];
+    snprintf(icons, sizeof icons, "%s/icons/sub", dir);
+    Ps5TrophyNotifyConfig cfg = {icons, PS5_TROPHY_ICON_PATH, fallback, NULL, PS5_TROPHY_TOAST_RICH, NULL, backend_log,
+                                 (uint16_t)port, NULL, PS5_TROPHY_LOOK_TOAST};
+    ps5_trophy_notify_setup(&cfg);
+    TrophyState st = {1, 1, 1765000000};
+    kernel_rc = 0, kernel_calls = 0, fallback_calls = 0, logged_lines = 0;
+    char ping[64];
+    CHECK(!ps5_trophy_companion_ping(ping, sizeof ping), "no ping without a companion");
+    ps5_trophy_notify(NULL, &SET, &DEFS[0], &st);
+    ps5_trophy_notify(NULL, &SET, &DEFS[1], &st);
+    CHECK(kernel_calls == 2 && fallback_calls == 0, "kernel toasts (%d)", (int)kernel_calls);
+    CHECK(logged_lines == 1 && strstr(last_line, "no trophy companion"), "absence logged once: %s", last_line);
+    fake_fd = socket(AF_INET, SOCK_STREAM, 0);
+    int one = 1;
+    setsockopt(fake_fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    struct sockaddr_in a = {0};
+    a.sin_family = AF_INET, a.sin_port = htons((uint16_t)port), a.sin_addr.s_addr = htonl(0x7f000001u);
+    CHECK(bind(fake_fd, (struct sockaddr *)&a, sizeof a) == 0 && listen(fake_fd, 1) == 0, "fake companion up");
+    struct timeval tv = {2, 0};   // accept gives up: a copy that never connects fails the check instead of hanging
+    setsockopt(fake_fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    pthread_t th;
+    pthread_create(&th, NULL, fake_companion, NULL);
+    ps5_trophy_notify(NULL, &SET, &DEFS[2], &st);
+    pthread_join(th, NULL);
+    close(fake_fd);
+    CHECK(fake_got && kernel_calls == 2 && logged_lines == 2, "a companion that came later gets it (%d %d %d)",
+          fake_got, (int)kernel_calls, logged_lines);
+}
+
+// No libSceNotification in the process and no companion: the kernel's toast for every trophy (not a refusal: nothing
+// latched or logged), never a call to address 0
+static void test_ps5_no_rich(void) {
+    char icons[512];
+    snprintf(icons, sizeof icons, "%s/icons/sub", dir);
+    Ps5TrophyNotifyConfig cfg = {icons, PS5_TROPHY_ICON_PATH, fallback, NULL, PS5_TROPHY_TOAST_RICH, NULL, backend_log,
+                                 0, NULL, PS5_TROPHY_LOOK_TOAST};
+    ps5_trophy_notify_setup(&cfg);
+    TrophyState st = {1, 1, 1765000000};
+    kernel_rc = 0, kernel_calls = 0, fallback_calls = 0, logged_lines = 0;
+    CHECK(!ps5_trophy_rich_available(), "no library: not available");
+    int rc = ps5_trophy_notify(NULL, &SET, &DEFS[0], &st);
+    ps5_trophy_notify(NULL, &SET, &DEFS[1], &st);
+    CHECK(rc == 0 && kernel_calls == 2 && fallback_calls == 0, "kernel toasts (%d %d)", (int)kernel_calls,
+          fallback_calls);
+    CHECK(logged_lines == 0, "no route is not a refusal: nothing logged (%s)", last_line);
+    char what[64];
+    CHECK(ps5_trophy_probe(0, what, sizeof what) == (int)0x80020002, "probe without the library");
+}
+#else
+static void test_ps5_rich(void) {
+    char icons[512], p[700];
+    snprintf(icons, sizeof icons, "%s/icons/sub", dir);
+    Ps5TrophyNotifyConfig cfg = {icons, PS5_TROPHY_ICON_PATH, fallback, NULL, PS5_TROPHY_TOAST_RICH, NULL, backend_log,
+                                 0, NULL, PS5_TROPHY_LOOK_TOAST};
+    ps5_trophy_notify_setup(&cfg);
+    TrophyState st = {1, 1, 1765000000};
+    // accepted: one rich toast, nothing else
+    rich_rc = 0, rich_calls = 0, kernel_calls = 0, fallback_calls = 0, logged_lines = 0;
+    int rc = ps5_trophy_notify(NULL, &SET, &DEFS[2], &st);
+    CHECK(rc == 0 && rich_calls == 1 && kernel_calls == 0 && fallback_calls == 0, "rich only (%d %d %d)",
+          (int)rich_calls, (int)kernel_calls, fallback_calls);
+    CHECK(rich_user == 0xFE && rich_logged, "system user, logged (%#x %d)", rich_user, rich_logged);
+    snprintf(p, sizeof p, "\"url\":\"%s/gold.png\"", icons);
+    CHECK(has("\"message\":{\"body\":\"Secret\"}") && has("Gold Trophy \xc2\xb7 Find it.") && has(p) &&
+              has("\"type\":\"Url\"") && has("InteractiveToastTemplateB"), "payload: %s", rich_payload);
+    // a title the JSON must escape (rich-1.json: test_trophies.py parses it)
+    static const TrophyDef odd = {"odd", TROPHY_SILVER, "Say \"hi\" \\ now\ttab", "line\nbreak", 1, 0, NULL};
+    ps5_trophy_notify(NULL, &SET, &odd, &st);
+    // the system icon by name
+    cfg.icon_style = PS5_TROPHY_ICON_SYSTEM, cfg.predefined_icon = "trophy";
+    ps5_trophy_notify_setup(&cfg);
+    ps5_trophy_notify(NULL, &SET, &DEFS[0], &st);
+    CHECK(has("\"type\":\"Predefined\",\"parameters\":{\"icon\":\"trophy\"}"), "predefined: %s", rich_payload);
+    // too long for the payload: the kernel's request for that one, rich not switched off, nothing logged
+    static char long_title[6000];
+    memset(long_title, 'x', sizeof long_title - 1);
+    TrophyDef huge = {"huge", TROPHY_BRONZE, long_title, "", 1, 0, NULL};
+    rich_calls = 0, kernel_calls = 0;
+    ps5_trophy_notify(NULL, &SET, &huge, &st);
+    ps5_trophy_notify(NULL, &SET, &DEFS[0], &st);
+    CHECK(rich_calls == 1 && kernel_calls == 1 && logged_lines == 0, "oversize: kernel once, rich kept (%d %d %d)",
+          (int)rich_calls, (int)kernel_calls, logged_lines);
+    // refused: the kernel's request for that trophy, logged once with the code, and rich never tried again
+    rich_rc = (int)0x80020001, rich_calls = 0, kernel_calls = 0, fallback_calls = 0;
+    rc = ps5_trophy_notify(NULL, &SET, &DEFS[0], &st);
+    CHECK(rc == 0 && rich_calls == 1 && kernel_calls == 1 && fallback_calls == 0, "refused: kernel (%d %d %d)",
+          (int)rich_calls, (int)kernel_calls, fallback_calls);
+    CHECK(logged_lines == 1 && strstr(last_line, "0x80020001"), "logged once with the code: %s", last_line);
+    pthread_mutex_lock(&kernel_lock);
+    int kernel_text = !strcmp(last_req.message, "[Bronze Trophy] First\nDo it once.");
+    pthread_mutex_unlock(&kernel_lock);
+    CHECK(kernel_text, "kernel text: %s", last_req.message);
+    ps5_trophy_notify(NULL, &SET, &DEFS[1], &st);
+    CHECK(rich_calls == 1 && kernel_calls == 2 && logged_lines == 1, "latched (%d %d %d)", (int)rich_calls,
+          (int)kernel_calls, logged_lines);
+    // both refuse: the overlay's fallback, once
+    kernel_rc = -1;
+    ps5_trophy_notify(NULL, &SET, &DEFS[1], &st);
+    CHECK(fallback_calls == 1, "both refused: fallback once (%d)", fallback_calls);
+    kernel_rc = 0;
+    // the probe's forms
+    ps5_trophy_notify_setup(&cfg);   // rich on again
+    rich_rc = 0;
+    static const char *const want[] = {"\"InteractiveToastTrophy\"", "\"url\":\"file:///",
+                                       "\"InteractiveToastTemplateB\"", "\"icon\":\"trophy\"",
+                                       "\"InteractiveToastTrophy\""};
+    for (int i = 0; i < PS5_TROPHY_PROBES; i++) {
+        char what[64];
+        rc = ps5_trophy_probe(i, what, sizeof what);
+        CHECK(rc == 0 && has(want[i]) && what[0], "probe %d (%s): %s", i, what, rich_payload);
+    }
+    CHECK(ps5_trophy_probe(PS5_TROPHY_PROBES, p, sizeof p) == -1, "probe out of range");
+    // the trophy look, and badges named by icon_url_dir (the system UI's name for the folder) but written to icon_dir
+    Ps5TrophyNotifyConfig look = cfg;
+    look.icon_url_dir = "/user/data/badges", look.look = PS5_TROPHY_LOOK_TROPHY, look.icon_style = PS5_TROPHY_ICON_PATH;
+    ps5_trophy_notify_setup(&look);
+    rc = ps5_trophy_notify(NULL, &SET, &DEFS[0], &st);
+    CHECK(rc == 0 && has("\"url\":\"/user/data/badges/bronze.png\"") && has("InteractiveToastTrophy") &&
+              has("\"body\":\"\xef\xa3\xa1" "First\"") && has("Bronze Trophy \xc2\xb7 Do it once."),
+          "trophy look: %s", rich_payload);
+    snprintf(p, sizeof p, "%s/bronze.png", icons);
+    struct stat sb;
+    CHECK(stat(p, &sb) == 0, "badges still written to icon_dir");
+    char what2[64];
+    ps5_trophy_probe(0, what2, sizeof what2);
+    CHECK(has("\"url\":\"/user/data/badges/bronze.png\""), "probe 1 uses the url dir: %s", rich_payload);
+    ps5_trophy_probe(4, what2, sizeof what2);
+    snprintf(p, sizeof p, "\"url\":\"%s/gold.png\"", icons);
+    CHECK(has(p), "probe 5 uses the title's dir: %s", rich_payload);
+    ps5_trophy_notify_setup(&cfg);
+    // the engine's worker driving the rich toast
+    TrophyOptions o = {0, 0, 0, 5};
+    trophy_engine_configure(&o);
+    rich_calls = 0, kernel_calls = 0;
+    CHECK(trophy_engine_init(&SET, NULL, ps5_trophy_notify, NULL), "init with the rich backend");
+    trophy_unlock("first");
+    for (int i = 0; i < 200 && rich_calls < 1; i++) wait_ms(5);
+    CHECK(rich_calls == 1 && kernel_calls == 0 && has("\"body\":\"First\""), "engine -> rich toast (%d)",
+          (int)rich_calls);
+    trophy_engine_shutdown();
+}
+
+#endif
+
 int main(int argc, char **argv) {
     if (argc < 2) return 2;
     dir = argv[1];
+#ifdef T_NO_RICH
+    if (argc >= 4) {   // test_trophies.py's companion runs: PORT absent | PORT RECORDS
+        if (!strcmp(argv[3], "absent")) test_companion_absent(atoi(argv[2]));
+        else test_companion(atoi(argv[2]), argv[3]);
+        if (failures) return 1;
+        printf("ok\n");
+        return 0;
+    }
+#endif
     test_invalid_sets();
     test_unlock();
     test_progress();
@@ -466,6 +740,11 @@ int main(int argc, char **argv) {
     test_spacing();
     test_threads();
     test_ps5();
+#ifdef T_NO_RICH
+    test_ps5_no_rich();
+#else
+    test_ps5_rich();
+#endif
     if (failures) return 1;
     printf("ok\n");
     return 0;

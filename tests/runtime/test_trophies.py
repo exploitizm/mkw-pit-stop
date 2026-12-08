@@ -5,15 +5,25 @@ Why: trophies are meant to be reused by other ports, so the folder must build wi
 -I runtime/trophies), and their calls sit on the game's threads, so idempotency, the clamp and the Platinum must hold
 under racing threads without a lock. What it checks is listed at the top of t_trophies.c (instant and progressive
 unlocks, the auto-Platinum, the save's round trip, unknown ids kept, corrupt files moved aside, the debounce, the
-spacing, 8 racing threads, the PS5 request's 3120 bytes and text with a stubbed libkernel call, the badges). Here too:
-the badges decode as PNG (zlib, CRC) and the size check of the PS5 request stops the build when the layout changes.
-Negative controls, each a copy with one thing broken, must fail: idempotency, the auto-Platinum, the progress clamp,
-keeping unknown ids, the request's size.
+spacing, 8 racing threads, the PS5 request's 3120 bytes and text with a stubbed libkernel call, the sceNotificationSend
+toast with a stubbed libSceNotification: system user, payload, icon forms, the kernel's toast after a refusal, logged
+once and never retried, the overlay only when both refuse, the badges). Here too: every sceNotificationSend payload
+parses as JSON and a title full of quotes, backslashes and control characters comes back exactly; the badges decode as
+PNG (zlib, CRC); the size check of the PS5 request stops the build when the layout changes. Negative controls, each a
+copy with one thing broken, must fail: idempotency, the auto-Platinum, the progress clamp, keeping unknown ids, the
+refusal latch, the kernel fallback, the JSON escaping, the request's size. The trophy companion payload
+(tools/ps5/trophy_companion.c), built for the host with its sceNotificationSend recorded, runs on a loopback port: the
+harness built as a title is (no PS5_TROPHY_RICH) sends every toast through it, a refusal falls back and latches, the
+probe's five forms pass, and with nothing listening the kernel's toast is used without latching (a companion started
+later gets the next one; a copy that latches on absence must fail); its protocol answers ping, refuses junk and an
+oversized line, and ends on exit.
 
 Run: uv run --with pytest pytest tests/runtime/test_trophies.py
 """
 
+import json
 import shutil
+import socket
 import struct
 import subprocess
 import sys
@@ -25,6 +35,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 TROPHIES = ROOT / "runtime/trophies"
 HARNESS = ROOT / "tests/runtime/t_trophies.c"
+COMPANION = ROOT / "tools/ps5/trophy_companion.c"
 SOURCES = ["trophy_engine.c", "trophy_store.c", "trophy_icons.c", "ps5_trophy_notify.c"]
 
 # (name, file, [(text in the file, its broken replacement)])
@@ -45,7 +56,15 @@ BROKEN = [
     ("nokeep", "trophy_engine.c", [
         ("if (E.kept && e->raw && !dup) E.kept[E.n_kept++] = *e, e->raw = NULL;", "(void)dup;"),
     ]),
+    ("nolatch", "ps5_trophy_notify.c", [
+        ("if (how == RICH_ANSWERED) rich_off = 1;", "(void)rich_off;"),
+    ]),
+    ("nofallback", "ps5_trophy_notify.c", [
+        ("if (how == RICH_ANSWERED && rc == 0) return 0;", "if (how == RICH_ANSWERED) return rc;"),
+    ]),
 ]  # fmt: skip
+# the JSON escaping: the harness may pass, but the payloads must not parse (test_trophies_negative_control_escape)
+ESCAPE_BREAK = ("ps5_trophy_notify.c", """if (ch == '"' || ch == '\\\\') e[0]""", """if (0) e[0]""")
 SIZE_BREAK = ("ps5_trophy_notify.h", "    char unk[1024];\n", "    char unk[1020];\n")
 
 
@@ -68,10 +87,10 @@ def _copy(tmp_path, edits=()):
     return src
 
 
-def _build(tmp_path, cc, src, sanitize):
-    exe = tmp_path / f"t_trophies_{sanitize.split(',')[0]}"
+def _build(tmp_path, cc, src, sanitize, extra=("-DPS5_TROPHY_RICH",)):
+    exe = tmp_path / f"t_trophies_{sanitize.split(',')[0]}{'_'.join(('', *extra)).replace('-', '')}"
     cmd = [cc, "-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-Wshadow",
-           f"-fsanitize={sanitize}", "-fno-sanitize-recover=all", "-I", str(src), str(HARNESS),
+           f"-fsanitize={sanitize}", "-fno-sanitize-recover=all", *extra, "-I", str(src), str(HARNESS),
            *(str(src / f) for f in SOURCES), "-o", str(exe), "-lpthread"]  # fmt: skip
     return exe, subprocess.run(cmd, capture_output=True, text=True)
 
@@ -127,6 +146,99 @@ def test_trophies(tmp_path, sanitize):
     assert r.returncode == 0 and r.stdout.strip().endswith("ok"), r.stdout + r.stderr
     for grade in ("bronze", "silver", "gold", "platinum"):
         _png_ok(data / "icons/sub" / f"{grade}.png")
+    _payloads_ok(data)
+
+
+def test_trophies_without_libscenotification(tmp_path):
+    """Built as a PS5 title is (no PS5_TROPHY_RICH, no sceNotificationSend): the kernel's toast, logged once."""
+    cc = _need_cc()
+    src = _copy(tmp_path)
+    exe, r = _build(tmp_path, cc, src, "address,undefined", ("-DT_NO_RICH",))
+    assert r.returncode == 0, r.stderr
+    r, data = _run(exe, tmp_path)
+    assert r.returncode == 0 and r.stdout.strip().endswith("ok"), r.stdout + r.stderr
+    assert not list(data.glob("rich-*.json"))
+
+
+def _free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _line(port, text):
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as s:
+        s.sendall(text)
+        return s.makefile("rb").readline().decode().strip()
+
+
+def _companion_run(tmp_path, cc, src):
+    """The harness as a title (no PS5_TROPHY_RICH) against nothing, then against the host-built companion."""
+    exe, r = _build(tmp_path, cc, src, "address,undefined", ("-DT_NO_RICH",))
+    assert r.returncode == 0, r.stderr
+    data = tmp_path / "data"
+    data.mkdir(exist_ok=True)
+    port = _free_port()
+    absent = subprocess.run([str(exe), str(data), str(port), "absent"], capture_output=True, text=True, timeout=120)
+    comp = tmp_path / "companion"
+    r = subprocess.run([cc, "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-DCOMPANION_HOST_TEST", str(COMPANION), "-o",
+                        str(comp)], capture_output=True, text=True)  # fmt: skip
+    assert r.returncode == 0, r.stderr
+    port, records = _free_port(), tmp_path / "records.txt"
+    proc = subprocess.Popen([str(comp), str(port), str(records)], stdout=subprocess.PIPE, text=True)
+    try:
+        assert proc.stdout.readline().strip() == "listening"
+        run = subprocess.run([str(exe), str(data), str(port), str(records)], capture_output=True, text=True,
+                             timeout=120)  # fmt: skip
+        protocol = [_line(port, b"ping\n"), _line(port, b"nonsense\n"), _line(port, b"toast " + b"x" * 20000 + b"\n")]
+        assert _line(port, b"exit\n") == "ok bye"
+        proc.wait(timeout=10)
+    finally:
+        proc.kill()
+    return absent, run, protocol, records
+
+
+def test_trophies_companion(tmp_path):
+    cc = _need_cc()
+    absent, run, protocol, records = _companion_run(tmp_path, cc, _copy(tmp_path))
+    assert absent.returncode == 0 and absent.stdout.strip().endswith("ok"), absent.stdout + absent.stderr
+    assert run.returncode == 0 and run.stdout.strip().endswith("ok"), run.stdout + run.stderr
+    assert protocol[0] == "ok trophy-companion 1" and protocol[1].startswith("err") and protocol[2].startswith("err")
+    lines = records.read_text(encoding="utf-8").splitlines()
+    assert len(lines) >= 8, lines
+    for line in lines:
+        user, logged, payload = line.split(" ", 2)
+        assert (user, logged) == ("254", "1")
+        assert json.loads(payload)["rawData"]["viewData"]["message"]["body"]
+    trophy = [json.loads(x.split(" ", 2)[2]) for x in lines if "InteractiveToastTrophy" in x]
+    assert trophy and trophy[0]["rawData"]["channelType"] == "Trophies"
+    assert trophy[0]["rawData"]["viewData"]["message"]["body"].startswith("\uf8e1")
+
+
+def test_trophies_companion_negative_control_latch(tmp_path):
+    """A copy that gives up on the companion for good when it is absent once must fail the absent run."""
+    cc = _need_cc()
+    src = _copy(tmp_path, [("ps5_trophy_notify.c", "if (how == RICH_ANSWERED) rich_off = 1;", "rich_off = 1;")])
+    absent, _, _, _ = _companion_run(tmp_path, cc, src)
+    assert absent.returncode != 0 and "FAILED" in absent.stdout, absent.stdout + absent.stderr
+
+
+def _payloads_ok(data):
+    """Every sceNotificationSend payload parses; the second (t_trophies.c's odd title) comes back exactly."""
+    files = sorted(data.glob("rich-*.json"), key=lambda f: int(f.stem.split("-")[1]))
+    assert len(files) >= 10, [f.name for f in files]
+    docs = [json.loads(f.read_text(encoding="utf-8")) for f in files]
+    for d in docs:
+        raw = d["rawData"]
+        assert raw["viewTemplateType"] in ("InteractiveToastTemplateB", "InteractiveToastTrophy")
+        assert raw["viewData"]["message"]["body"]
+        assert d["localNotificationId"]
+        if raw["viewTemplateType"] == "InteractiveToastTemplateB":
+            assert raw["platformViews"]["previewDisabled"]["viewData"]["message"]["body"]
+    odd = docs[1]["rawData"]["viewData"]
+    assert odd["message"]["body"] == 'Say "hi" \\ now\ttab', odd
+    assert odd["subMessage"]["body"] == "Silver Trophy \u00b7 line\nbreak", odd
+    assert "icon" not in docs[1]["rawData"]["viewData"] or docs[1]["rawData"]["viewData"]["icon"]["type"] == "Url"
 
 
 def test_trophies_standalone_objects(tmp_path):
@@ -134,10 +246,11 @@ def test_trophies_standalone_objects(tmp_path):
     cc = _need_cc()
     src = _copy(tmp_path)
     for f in SOURCES:
-        cmd = [cc, "-std=c11", "-D_POSIX_C_SOURCE=200809L", "-Wall", "-Wextra", "-Wpedantic", "-Werror", "-I", str(src),
-               "-c", str(src / f), "-o", str(tmp_path / (f + ".o"))]  # fmt: skip
-        r = subprocess.run(cmd, capture_output=True, text=True)
-        assert r.returncode == 0, f + ": " + r.stderr
+        for rich in ([], ["-DPS5_TROPHY_RICH"]):
+            cmd = [cc, "-std=c11", "-Wall", "-Wextra", "-Wpedantic", "-Werror", *rich, "-I", str(src),
+                   "-c", str(src / f), "-o", str(tmp_path / (f + ".o"))]  # fmt: skip
+            r = subprocess.run(cmd, capture_output=True, text=True)
+            assert r.returncode == 0, f + " " + " ".join(rich) + ": " + r.stderr
 
 
 @pytest.mark.parametrize("name,file,edits", BROKEN, ids=[b[0] for b in BROKEN])
@@ -148,6 +261,16 @@ def test_trophies_negative_control(tmp_path, name, file, edits):
     assert r.returncode == 0, r.stderr
     r, _ = _run(exe, tmp_path)
     assert r.returncode != 0 and "FAILED" in r.stdout, f"{name} passed: " + r.stdout + r.stderr
+
+
+def test_trophies_negative_control_escape(tmp_path):
+    cc = _need_cc()
+    src = _copy(tmp_path, [ESCAPE_BREAK])
+    exe, r = _build(tmp_path, cc, src, "address,undefined")
+    assert r.returncode == 0, r.stderr
+    _, data = _run(exe, tmp_path)
+    with pytest.raises((json.JSONDecodeError, AssertionError, KeyError)):
+        _payloads_ok(data)
 
 
 def test_trophies_negative_control_request_size(tmp_path):

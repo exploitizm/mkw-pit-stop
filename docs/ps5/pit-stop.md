@@ -120,11 +120,17 @@ cells from Controls.
 - Trophies (All Settings > Trophies, and a General row; T-044): `MKW_TROPHIES` on by default on the PS5 (off on the
   desktop), at the next start. 18 trophies (Bronze to Platinum, one hidden), driven by events every game version shows
   (a race finished under its standings, a cup's ending, a rally, free roam, time trial, split screen, Pit Stop, a mod),
-  saved in `<profile>/trophies.json`. Each unlock is the system's own notification banner with a grade badge, at most
-  one every 4 s, from the trophy engine's worker thread; where the system refuses one, the overlay's notice line. The
-  page shows the completion, each grade's count and each trophy's state, progress and unlock date; a hidden one says
-  "Hidden trophy" until it unlocks. `probe` (an `mkw.ini` setting) sends four test banners 2 s after start, one per icon
-  form (`file://` badge, plain path, system icon, none), and keeps no file
+  saved in `<profile>/trophies.json`. Each unlock is a toast, at most one every 4 s, from the trophy engine's worker
+  thread: the system's trophy toast (the cup glyph and the title, "Gold Trophy · description", the grade's badge named
+  under `/user/data`; console-verified 09/12/2026) when the trophy companion payload
+  runs (`uv run tools/ps5/trophy_companion.py send HOST`; a title process does not get libSceNotification itself: T-045,
+  08/12/2026, its import stayed 0 and the first call crashed the title), else the kernel's text-only "Debug:" toast
+  ("[Gold Trophy] Title" and the description; it ignores icons), and the overlay's notice line if that is refused
+  too. The page shows the completion and each grade's count
+  above the list, and each trophy's state, progress and unlock date; a hidden one says "Hidden trophy" until it
+  unlocks. `probe` (an `mkw.ini` setting) pings the companion and, if it answers, sends five labelled toasts through it
+  2 s after start, one per icon form (badge as a plain path, badge as `file://`, the system icons "trophy" and
+  "download") and the system's trophy template; then one kernel toast; each return code logged, no file kept
   ([runtime/trophies](../../runtime/trophies/README.md), [mkw_trophies.c](../../runtime/core/boot/mkw_trophies.c),
   [pit_trophies.cpp](../../runtime/ui/menu/pit_trophies.cpp)).
 

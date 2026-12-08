@@ -10,7 +10,8 @@
 //
 // MKW_TROPHIES: 1 (the PS5's default) loads <profile>/trophies.json and shows each unlock (the system's banner on the
 // PS5, the overlay's notice line elsewhere); 0: nothing starts, every hook returns at one load; probe (mkw.ini only):
-// no file, four labelled banners 2 s after start, 4 s apart, one per icon form (ps5_trophy_notify.h), each return code
+// no file, four labelled toasts 2 s after start, 4 s apart, one per icon form through sceNotificationSend, then the
+// kernel's debug toast for comparison (ps5_trophy_notify.h), each return code
 // in the log, to see on a console which the system shows.
 #include <stdatomic.h>
 #include <stdio.h>
@@ -25,7 +26,10 @@
 #include "trophy_icons.h"
 #ifdef MKW_PS5_NATIVE
 #include "ps5_trophy_notify.h"
-#define ICON_DIR "/data/mkw_trophies"   // the system UI cannot read /app0 (ps5_trophy_notify.c); /data/mkw_tmp's sibling
+#define COMPANION_PORT 9032   // tools/ps5/trophy_companion.c
+#define ICON_URL_DIR "/user/data/mkw_trophies"   // the same folder as the system UI names it (ps5_trophy_notify.h)
+// the system UI cannot read /app0 (ps5_trophy_notify.c); /data/mkw_tmp's sibling
+#define ICON_DIR "/data/mkw_trophies"
 #endif
 
 #define MARATHON_NS (2ull * 3600 * 1000000000ull)   // Marathon: a race finished 2 h after start
@@ -165,21 +169,20 @@ static void probe(void *arg) {
     plat_sleep_ms(2000);
 #ifdef MKW_PS5_NATIVE
     if (!ps5_trophy_badges()) rt_log("trophies: cannot write the badges in %s", ICON_DIR);
-    static const struct { Ps5TrophyIconStyle style; TrophyGrade grade; const char *form; } forms[] = {
-        {PS5_TROPHY_ICON_FILE_URI, TROPHY_BRONZE, "file:// badge"},
-        {PS5_TROPHY_ICON_PATH, TROPHY_SILVER, "plain path badge"},
-        {PS5_TROPHY_ICON_SYSTEM, TROPHY_GOLD, "system icon"},
-        {PS5_TROPHY_ICON_NONE, TROPHY_PLATINUM, "no icon"},
-    };
-    for (int i = 0; i < 4; i++) {
-        char text[256], icon[640];
-        snprintf(text, sizeof text, "[%s Trophy] Trophy probe %d/4\nIcon: %s", trophy_grade_label(forms[i].grade),
-                 i + 1, forms[i].form);
-        ps5_trophy_icon_uri(forms[i].style, forms[i].grade, icon, sizeof icon);
-        int rc = ps5_trophy_notify_send(text, icon);
-        rt_log("trophies: probe %d/4 (%s, icon \"%s\"): rc %d (0x%08x)", i + 1, forms[i].form, icon, rc, (unsigned)rc);
+    char ping[64] = "";
+    int companion = ps5_trophy_companion_ping(ping, sizeof ping);
+    rt_log("trophies: probe: trophy companion on 127.0.0.1:%d: %s", COMPANION_PORT,
+           companion ? ping : "none (send tools/ps5/trophy_companion.py): its probes are skipped");
+    // the companion's sceNotificationSend, one look and icon form each (ps5_trophy_notify.c)
+    for (int i = 0; companion && i < PS5_TROPHY_PROBES; i++) {
+        char form[64];
+        int rc = ps5_trophy_probe(i, form, sizeof form);
+        rt_log("trophies: probe %d/%d (companion's sceNotificationSend, %s): rc %d (0x%08x)", i + 1, PS5_TROPHY_PROBES,
+               form, rc, (unsigned)rc);
         plat_sleep_ms(4000);
     }
+    char text[] = "[Bronze Trophy] Trophy probe: kernel debug toast\nThe fallback when the system refuses the others";
+    rt_log("trophies: probe kernel request: rc 0x%08x", (unsigned)ps5_trophy_notify_send(text, ""));
 #else
     static const TrophyDef samples[] = {
         {"probe_bronze", TROPHY_BRONZE, "Trophy probe 1/2", "", 1, 0, NULL},
@@ -202,7 +205,10 @@ void mkw_trophies_start(void) {
     }
     TrophyNotifyFn notify = notice;
 #ifdef MKW_PS5_NATIVE
-    Ps5TrophyNotifyConfig pc = {ICON_DIR, PS5_TROPHY_ICON_FILE_URI, notice, NULL};
+    // The system's toast through the trophy companion payload when it runs (a title gets no libSceNotification of its
+    // own: console run T-045, 08/12/2026), else the kernel's debug toast; the overlay's notice line if that is refused
+    Ps5TrophyNotifyConfig pc = {ICON_DIR, PS5_TROPHY_ICON_PATH, notice, NULL, PS5_TROPHY_TOAST_RICH, NULL, log_line,
+                                COMPANION_PORT, ICON_URL_DIR, PS5_TROPHY_LOOK_TROPHY};
     ps5_trophy_notify_setup(&pc);   // the badges are drawn before the first banner, on the worker
     notify = ps5_trophy_notify;
 #endif
