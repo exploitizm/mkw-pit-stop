@@ -86,6 +86,12 @@ cells from Controls.
   rumble, Switch 2 and DSU controllers, mouse and keyboard rows, Discord, the update check and start screen, free cores
   (the game crashes) and the 1 ms timer (Windows'), memory mode (mirroring is a discrete card's, untested on shared
   memory), Vulkan validation (no layer in the title), and the freeze keys (keyboard).
+- Rows only the PS5 build has (Controls, T-036): DualSense haptics (On, or Classic rumble: the two emulated motors;
+  `MKW_PS5_HAPTICS`, at the next start), haptics strength (`MKW_PS5_HAPTICS_GAIN` 0.5-4), sound-coupled haptics
+  (`MKW_PS5_HAPTICS_AUDIO` 0-1: the game sound's 30-180 Hz band as a texture under the rumble), controller speaker (Off,
+  Pit Stop chimes, TV sound mirrored with the music in it; `MKW_PS5_PAD_SPEAKER`, at the next start) and its volume (`MKW_PS5_PAD_SPEAKER_VOL`
+  0-1). The `probe` value of the two switches, a check of each pad at start, stays an `mkw.ini` setting
+  ([ps5_haptics.c](../../runtime/platform/ps5_haptics.c), [ps5_pad_speaker.c](../../runtime/platform/ps5_pad_speaker.c)).
 
 ## Acceptance checks
 

@@ -3,8 +3,12 @@
 // The 8-channel port takes 5.1 as 7.1 with the side pair silent. The system maps it to the HDMI output the console's
 // Audio Format setting chooses (Linear PCM, Dolby, DTS or Atmos), as other homebrew players do with the same plain
 // port (5.1 played clean with Dolby Atmos selected, PS5, 29/11/2026; a stereo output has not been tried with it).
+// Each grain also goes to the pads' taps when they are set (ps5_audio_tap_set): a mono copy pushed into a lock-free
+// ring, after the grain is handed to the port, so the TV's sound never waits on the pads (ps5_haptics.c,
+// ps5_pad_speaker.c). Unset, a tap costs one atomic load per grain.
 #ifdef MKW_PS5_NATIVE
 #include "ps5_audio.h"
+#include "ps5_pad_dsp.h"
 
 #include <pthread.h>
 #include <stdatomic.h>
@@ -27,6 +31,21 @@ static pthread_t thread;
 static Ps5AudioPull pull_fn;
 static void *pull_user;
 static int16_t grain[GRAIN * 8] __attribute__((aligned(64)));   // as the template's port had it
+static PadRing *_Atomic taps[PS5_TAPS];
+
+void ps5_audio_tap_set(int which, PadRing *ring) {
+    if (which >= 0 && which < PS5_TAPS) atomic_store_explicit(&taps[which], ring, memory_order_release);
+}
+
+static void tap_feed(void) {
+    float mono[GRAIN];
+    for (int t = 0; t < PS5_TAPS; t++) {
+        PadRing *r = atomic_load_explicit(&taps[t], memory_order_acquire);
+        if (!r) continue;
+        pad_tap_mono(grain, GRAIN, channels, t == PS5_TAP_HAPTICS, mono);
+        pad_ring_try_push(r, mono, GRAIN);
+    }
+}
 
 static void *feed(void *arg) {
     (void)arg;
@@ -34,6 +53,7 @@ static void *feed(void *arg) {
     while (atomic_load_explicit(&running, memory_order_acquire)) {
         pull_fn(grain, GRAIN, channels, pull_user);
         int rc = sceAudioOutOutput(port, grain);
+        tap_feed();   // after the port has the grain: the copy for the pads never delays it
         if (rc >= 0) continue;
         if (!errors++) rt_log("audio: PS5 sceAudioOutOutput failed 0x%08x", (unsigned)rc);
         sceKernelUsleep(5000);
