@@ -161,10 +161,12 @@ void catchReturnFromMain(int status);
 
 void rt_log_flush(void) __attribute__((weak));   // core/boot/main.c: the log lines still queued for the log thread
 void pgo_exit(void) __attribute__((weak));
+void ps5_lightbar_shutdown(void);   // ps5_lightbar.c
 void ps5_triggers_shutdown(void);   // ps5_triggers.c   // core/diag/pgo.c: an instrumented build's counters (--pgo-gen-runtime)
 
 _Noreturn void plat_exit(int code) {
     ps5_triggers_shutdown();   // the pads' triggers back to no resistance (ps5_triggers.c)
+    ps5_lightbar_shutdown();   // the bars back to the players' colours (ps5_lightbar.c)
     if (pgo_exit && code == 0) pgo_exit();   // before the flush: its "wrote" line goes out with the rest
     if (rt_log_flush) rt_log_flush();
     fflush(stdout);

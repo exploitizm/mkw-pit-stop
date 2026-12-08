@@ -1147,6 +1147,27 @@ msgctxt "UI_MENU_PS5_TRIGGERS_STRENGTH_DESC"
 msgid "How firm the adaptive triggers' click and drift tension are. 0 leaves them loose."
 msgstr ""
 
+msgctxt "UI_MENU_PS5_LIGHTBAR"
+msgid "Light bar"
+msgstr "라이트 바"
+
+msgctxt "UI_MENU_PS5_LIGHTBAR_DESC"
+msgid ""
+"Dynamic: in races the controller's light follows your drift charge (blue, orange, purple), "
+"flashes on a boost or a hit, and turns gold while you hold an item. With two or more controllers "
+"each shows its player's colour. Player: always the player's colour."
+msgstr ""
+"다이내믹: 레이스 중에는 컨트롤러의 빛이 드리프트 충전(파랑, 주황, 보라)을 따라가고, 부스트나 충돌 때 번쩍이며, 아이템을 들고 있는 동안 금색이 됩니다. 컨트롤러가 두 "
+"개 이상이면 각각 자기 플레이어의 색을 보여 줍니다. 플레이어: 항상 플레이어의 색."
+
+msgctxt "UI_MENU_PS5_LIGHTBAR_DYNAMIC"
+msgid "Dynamic"
+msgstr "다이내믹"
+
+msgctxt "UI_MENU_PS5_LIGHTBAR_PLAYER"
+msgid "Player colour"
+msgstr "플레이어 색"
+
 msgctxt "UI_MENU_BUTTON_ICONS"
 msgid "Button icons"
 msgstr "버튼 아이콘"

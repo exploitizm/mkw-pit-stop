@@ -135,6 +135,8 @@ static const CfgRow rows[] = {
     // the PS5's DualSense adaptive triggers (platform/ps5_triggers.c); the menu shows them on the console only
     S("PS5_TRIGGERS", "input", "1", "0|1|always|probe", RESTART),
     S("PS5_TRIGGERS_STRENGTH", "input", "0.65", "0..1", LIVE),
+    // the DualSense's light bar (platform/ps5_lightbar.c); the menu shows it on the console only, probe stays in mkw.ini
+    S("PS5_LIGHTBAR", "input", "dynamic", "dynamic|player|off|probe", LIVE),
     S("SWITCH2", "input", "0", "0|1|2", RESTART),
     // Cemuhook / DSU motion (input/dsu.c, #435): a server's gyro for a gamepad without one; off unless asked for. The
     // server's address (26760 is the port every DSU server uses) and its slot for player 1 have no menu row

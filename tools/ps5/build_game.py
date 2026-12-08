@@ -75,6 +75,7 @@ PLATFORM_SOURCES = {
     "common", "prot_watch", "ps5_guest_memory", "ps5_memory", "ps5_mixed", "ps5_loader_io",
     "ps5_mutex", "ps5_threads", "ps5_fiber", "ps5_recv", "ps5_sys", "ps5_audio", "ps5_haptics", "ps5_pad_speaker",
     "ps5_triggers",
+    "ps5_lightbar",
     "sigsample",
     "fault_guard",
 }

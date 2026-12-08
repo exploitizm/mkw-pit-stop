@@ -581,6 +581,11 @@ static void rows_controls(void) {
     opt_toggle("MKW_PS5_TRIGGERS", UI_MENU_PS5_TRIGGERS, UI_MENU_PS5_TRIGGERS_DESC);
     opt_slider("MKW_PS5_TRIGGERS_STRENGTH", UI_MENU_PS5_TRIGGERS_STRENGTH, 0, 1, UI_MENU_PS5_TRIGGERS_STRENGTH_DESC, 0.05f,
                "%.2f");
+    // the DualSense's light bar (platform/ps5_lightbar.c), live; probe, the last value, stays in mkw.ini
+    static const char *bar_vals[] = {"dynamic", "player", "off"};
+    const char *bar_names[] = {menu_text(UI_MENU_PS5_LIGHTBAR_DYNAMIC), menu_text(UI_MENU_PS5_LIGHTBAR_PLAYER),
+                               menu_text(UI_MENU_PERF_OFF)};
+    opt_choice_list("MKW_PS5_LIGHTBAR", UI_MENU_PS5_LIGHTBAR, bar_vals, bar_names, 3, UI_MENU_PS5_LIGHTBAR_DESC);
 #endif
 #ifndef MKW_PS5_NATIVE
     opt_toggle("MKW_KEYBOARD_MOUSE", UI_MENU_KEYBOARD_MOUSE, UI_MENU_KEYBOARD_MOUSE_DESC);   // input.c, live
