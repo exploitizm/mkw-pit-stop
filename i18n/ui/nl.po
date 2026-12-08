@@ -487,6 +487,10 @@ msgctxt "UI_MENU_PERF_FPS"
 msgid "FPS"
 msgstr "FPS"
 
+msgctxt "UI_MENU_PERF_COMPACT"
+msgid "Compact"
+msgstr "Compact"
+
 msgctxt "UI_MENU_PERF_FULL"
 msgid "Full"
 msgstr "Volledig"
@@ -1191,6 +1195,24 @@ msgid ""
 msgstr ""
 "Hoe ver een stick moet kantelen voordat hij telt. Verhoog dit als de kart beweegt met de stick in "
 "rust."
+
+msgctxt "UI_MENU_PS5_TRIGGERS"
+msgid "Adaptive triggers"
+msgstr ""
+
+msgctxt "UI_MENU_PS5_TRIGGERS_DESC"
+msgid ""
+"In races, R2 clicks where the hop starts and tightens as you steer a drift, and L2 clicks where "
+"an item fires. Off in menus. Applies at the next start."
+msgstr ""
+
+msgctxt "UI_MENU_PS5_TRIGGERS_STRENGTH"
+msgid "Trigger strength"
+msgstr ""
+
+msgctxt "UI_MENU_PS5_TRIGGERS_STRENGTH_DESC"
+msgid "How firm the adaptive triggers' click and drift tension are. 0 leaves them loose."
+msgstr ""
 
 msgctxt "UI_MENU_BUTTON_ICONS"
 msgid "Button icons"
@@ -3637,6 +3659,209 @@ msgstr ""
 
 msgctxt "UI_PIT_KB_HINT"
 msgid "Move to a key and press it to type. Done keeps the text; going back leaves it as it was."
+msgstr ""
+
+#. Pit Stop's entry for the mods page (installed mods and the GameBanana browser)
+msgctxt "UI_PIT_GB"
+msgid "Mods"
+msgstr ""
+
+msgctxt "UI_PIT_GB_DESC"
+msgid "Turn installed mods on and off, set their order, and find new ones on GameBanana."
+msgstr ""
+
+msgctxt "UI_PIT_GB_INSTALLED"
+msgid "Installed mods"
+msgstr ""
+
+msgctxt "UI_PIT_GB_INSTALLED_DESC"
+msgid ""
+"The mods in the game's mods folder: turn them on or off, change their order, delete them. Works "
+"offline."
+msgstr ""
+
+msgctxt "UI_PIT_GB_BROWSE"
+msgid "Browse GameBanana"
+msgstr ""
+
+msgctxt "UI_PIT_GB_BROWSE_DESC"
+msgid ""
+"Mario Kart World mods on GameBanana: search, sort and install them. Needs an internet connection."
+msgstr ""
+
+#. Shown as a notice and a row once the list of enabled mods changed: mods load when the game starts
+msgctxt "UI_PIT_GB_RESTART"
+msgid "Restart the game to apply mod changes"
+msgstr ""
+
+msgctxt "UI_PIT_GB_EMPTY"
+msgid "No mods installed yet"
+msgstr ""
+
+#. A mod's place in the load order: %d its position, %d how many are on
+msgctxt "UI_PIT_GB_ORDER"
+msgid "Loads %d of %d"
+msgstr ""
+
+msgctxt "UI_PIT_GB_TOGGLE_DESC"
+msgid ""
+"On: loads at the next start. Where two mods change the same file, the one later in the order "
+"wins. Press the select button for more."
+msgstr ""
+
+msgctxt "UI_PIT_GB_MOVE_UP"
+msgid "Load earlier"
+msgstr ""
+
+msgctxt "UI_PIT_GB_MOVE_UP_DESC"
+msgid "An earlier mod loses to later ones where both change the same file."
+msgstr ""
+
+msgctxt "UI_PIT_GB_MOVE_DOWN"
+msgid "Load later"
+msgstr ""
+
+msgctxt "UI_PIT_GB_MOVE_DOWN_DESC"
+msgid "A later mod wins over earlier ones where both change the same file."
+msgstr ""
+
+msgctxt "UI_PIT_GB_UNINSTALL"
+msgid "Delete"
+msgstr ""
+
+msgctxt "UI_PIT_GB_UNINSTALL_DESC"
+msgid "Turns the mod off and removes its folder from mods/."
+msgstr ""
+
+#. %s: the mod's name
+msgctxt "UI_PIT_GB_UNINSTALL_ASK"
+msgid "Delete %s?"
+msgstr ""
+
+msgctxt "UI_PIT_GB_KEEP"
+msgid "Keep it"
+msgstr ""
+
+msgctxt "UI_PIT_GB_PREV"
+msgid "Previous page"
+msgstr ""
+
+msgctxt "UI_PIT_GB_NEXT"
+msgid "Next page"
+msgstr ""
+
+msgctxt "UI_PIT_GB_RETRY"
+msgid "Retry"
+msgstr ""
+
+#. %s: what failed, in English
+msgctxt "UI_PIT_GB_OFFLINE"
+msgid "GameBanana could not be reached (%s). Installed mods still work offline."
+msgstr ""
+
+#. Keep both %.1f: downloaded and total mebibytes
+msgctxt "UI_PIT_GB_DOWNLOADING"
+msgid "Downloading %.1f / %.1f MiB"
+msgstr ""
+
+#. The total size is unknown: %.1f downloaded mebibytes
+msgctxt "UI_PIT_GB_DOWNLOADING_N"
+msgid "Downloading %.1f MiB"
+msgstr ""
+
+#. %d %%: how much is unpacked, in percent
+msgctxt "UI_PIT_GB_EXTRACTING"
+msgid "Extracting %d %%"
+msgstr ""
+
+#. %s: the mod's folder name
+msgctxt "UI_PIT_GB_DONE"
+msgid "Installed as %s. Turn it on under Installed mods."
+msgstr ""
+
+#. %s: why, in English
+msgctxt "UI_PIT_GB_FAILED"
+msgid "Not installed: %s"
+msgstr ""
+
+msgctxt "UI_PIT_GB_CANCEL"
+msgid "Cancel"
+msgstr ""
+
+msgctxt "UI_PIT_GB_COMPAT_MIXED"
+msgid "Also has code patches: only its RomFS files load"
+msgstr ""
+
+msgctxt "UI_PIT_GB_COMPAT_CODE"
+msgid "Code patch (ExeFS/IPS): not compatible with static recompilation"
+msgstr ""
+
+msgctxt "UI_PIT_GB_COMPAT_PLUGIN"
+msgid "Native plugin only: install it from the PC's start screen"
+msgstr ""
+
+msgctxt "UI_PIT_GB_ARCHIVE"
+msgid "Unsupported archive (.7z/.rar)"
+msgstr ""
+
+#. Beside a GameBanana mod already in mods/
+msgctxt "UI_PIT_GB_BADGE"
+msgid "Installed"
+msgstr ""
+
+#. %s: a number
+msgctxt "UI_PIT_GB_LIKES"
+msgid "%s likes"
+msgstr ""
+
+msgctxt "UI_PIT_GB_FILES"
+msgid "Files"
+msgstr ""
+
+msgctxt "UI_PIT_GB_VERSION"
+msgid "Version %s"
+msgstr ""
+
+msgctxt "UI_PIT_GB_VARIANTS"
+msgid "This archive holds several mods. Pick one to install:"
+msgstr ""
+
+msgctxt "UI_PIT_GB_MANUAL"
+msgid "Added by hand or from the PC's start screen"
+msgstr ""
+
+msgctxt "UI_PIT_GB_NO_ROMFS"
+msgid "No RomFS manifest: nothing of it loads here"
+msgstr ""
+
+msgctxt "UI_PIT_GB_FULL"
+msgid "64 mods are on already: turn one off first"
+msgstr ""
+
+msgctxt "UI_PIT_GB_SEARCH_DESC"
+msgid "Search Mario Kart World mods on GameBanana by name. Leave it empty for the whole list."
+msgstr ""
+
+msgctxt "UI_PIT_GB_SORT"
+msgid "Sort by"
+msgstr ""
+
+msgctxt "UI_PIT_GB_SORT_DESC"
+msgid "The order of the list."
+msgstr ""
+
+msgctxt "UI_PIT_GB_INSTALL_DESC"
+msgid ""
+"Downloads this file from GameBanana into mods/ (checked against its MD5) and installs its RomFS "
+"files."
+msgstr ""
+
+msgctxt "UI_PIT_GB_DESCRIPTION"
+msgid "Description"
+msgstr ""
+
+msgctxt "UI_PIT_GB_LOCKED"
+msgid "MKW_MODS is set in the environment: the list cannot change here"
 msgstr ""
 
 msgctxt "UI_BOOT_TITLE"

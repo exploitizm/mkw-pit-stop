@@ -21,6 +21,7 @@
 #include "ui/menu/settings_tabs.h"
 #include "ui/menu/option_rows.h"
 #include "ui/menu/perf_lows.h"
+#include "ui/menu/perf_hud.h"
 #include "ui/menu/pit_mods.h"
 #include "ui/menu/text_entry.h"
 
@@ -340,9 +341,12 @@ static int g_save_pending;   // a changed setting still waits for its write to m
 // the last half second; with frame generation on (MKW_FRAMEGEN), the game's frames and the presents, "60/240 fps" as
 // Lossless Scaling shows them. "full": a panel of perfmon.c's numbers, in the style of SavageWindRecomp's perf_overlay_draw
 // (menu.mm): the machine's load and temperatures, the frame rate and frame times with a graph, the render thread's waits.
+// "compact" (perf_hud.h): a small panel of the frame rate and its lows, a graph of the last 120 game frame times
+// against the rate the game aims at, the picture's lines and the PS5's free direct memory; drawn here only, from the
+// present thread's clock: perfmon sees it as off (no sampling thread, nothing on the render thread).
 // Off, it costs a cfg_version load per present.
 static unsigned g_perf_ver = ~0u;
-static int g_perf_mode;                  // 0 off, 1 fps, 2 full
+static int g_perf_mode;                  // PERF_MODE_*: 0 off, 1 fps, 2 full, 3 compact
 static uint64_t g_perf_last_ns, g_perf_win_ns, g_perf_max_ns;
 static int g_perf_frames, g_perf_game;   // presents and game frames in the window
 static uint64_t g_perf_last_frame;
@@ -350,13 +354,61 @@ static uint64_t g_perf_game_ns;          // when the last game frame was present
 static char g_perf_text[96];
 static float g_perf_game_fps, g_perf_shown_fps;   // the last window's rates, for the full panel too
 
-static int perf_mode_of(const char *s) { return !strcmp(s, "full") ? 2 : !strcmp(s, "fps") ? 1 : 0; }
+// compact's state: the graph's ring (every present) and what the texts show, made twice a second with the window
+extern "C" int frame_present_interval(void);   // core/boot/game.c
+extern "C" int frame_dyn_interval(void);
+extern "C" int frame_logic_hz(void);
+static PerfHud g_hud;
+static struct {
+    char fps[16], ms[16], low1[16], low01[16], res[32], dmem[40];
+    int fps_sev, low1_sev, low01_sev, dmem_sev;
+    float target_ms;
+} g_hud_text;
+
+static int perf_mode_of(const char *s) { return perf_hud_mode_of(s); }
 
 extern "C" void menu_perf_cycle(void) {
     if (cfg_from_env("MKW_PERF_OVERLAY")) return;
-    static const char *const modes[] = {"off", "fps", "full"};
-    cfg_set("MKW_PERF_OVERLAY", modes[(perf_mode_of(cfg_value("MKW_PERF_OVERLAY")) + 1) % 3]);
+    cfg_set("MKW_PERF_OVERLAY", perf_hud_mode_next(cfg_value("MKW_PERF_OVERLAY")));
     cfg_save_request(400);
+}
+
+// The frame time the game aims at now: the pacer's interval under MKW_DYN_FPS, else the game's last present interval.
+static float perf_target_ms(void) {
+    int iv = frame_dyn_interval();
+    return perf_hud_target_ms(iv > 0 ? iv : frame_present_interval(), frame_logic_hz());
+}
+
+// compact's texts, twice a second (perf_tick's window): game/shown rates, the frame time, the lows, the lines, memory.
+static void perf_hud_texts(const MenuTarget *t, double game_fps, double shown_fps, bool fg) {
+    float target = perf_target_ms();
+    g_hud_text.target_ms = target;
+    if (fg) snprintf(g_hud_text.fps, sizeof g_hud_text.fps, "%.0f/%.0f", game_fps, shown_fps);
+    else snprintf(g_hud_text.fps, sizeof g_hud_text.fps, "%.0f", shown_fps);
+    float ms = game_fps > 0 ? (float)(1000.0 / game_fps) : 0;
+    snprintf(g_hud_text.ms, sizeof g_hud_text.ms, "%.1f ms", ms);
+    g_hud_text.fps_sev = perf_hud_sev_ms(ms, target);
+    float l1, l01;
+    if (perf_lows_fps(&l1, &l01)) {
+        snprintf(g_hud_text.low1, sizeof g_hud_text.low1, "1%% %.0f", l1);
+        snprintf(g_hud_text.low01, sizeof g_hud_text.low01, "0.1%% %.0f", l01);
+        g_hud_text.low1_sev = perf_hud_sev_fps(l1, target), g_hud_text.low01_sev = perf_hud_sev_fps(l01, target);
+    } else {
+        g_hud_text.low1[0] = g_hud_text.low01[0] = 0;
+    }
+    const char *fr = cfg_get("MKW_FIXED_RES");
+    char res[16];
+    perf_hud_res_label(res, sizeof res, t->image_h > 0 ? t->image_h : (int)t->height, fr && strcmp(fr, "0"));
+    snprintf(g_hud_text.res, sizeof g_hud_text.res, "%s  %.0f fps", res, target > 0 ? 1000.0f / target : 0.0f);
+    // the PS5's free direct memory: what the headroom thread read last (plat_mem_dmem_watch), atomic loads only
+    uint64_t fre, lg, at;
+    g_hud_text.dmem[0] = 0;
+    if (plat_mem_dmem_last(&fre, &lg, &at) && plat_now_ns() - at < 5000000000ull) {
+        int64_t fm = fre == UINT64_MAX ? -1 : (int64_t)(fre >> 20), lm = (int64_t)(lg >> 20);
+        if (fm >= 0) snprintf(g_hud_text.dmem, sizeof g_hud_text.dmem, "DMEM %lld  MAX %lld", (long long)fm, (long long)lm);
+        else snprintf(g_hud_text.dmem, sizeof g_hud_text.dmem, "MAX %lld", (long long)lm);
+        g_hud_text.dmem_sev = perf_hud_sev_dmem(fm, lm);
+    }
 }
 
 // The device the game renders on, for perfmon's GPU counters (by LUID), NVML (by name) and ADL (by PCI bus, else
@@ -392,8 +444,11 @@ static void perf_tick(uint64_t now, uint64_t frame, const MenuTarget *t) {
         if (m != g_perf_mode) {
             g_perf_last_ns = 0, g_perf_text[0] = 0;
             g_perf_game_ns = 0, perf_lows_reset();
-            if (m == 2) perf_gpu_once(t);
-            perfmon_mode(m);
+            perf_hud_reset(&g_hud);
+            g_hud_text.fps[0] = 0;
+            if (m == PERF_MODE_FULL) perf_gpu_once(t);
+            perfmon_mode(perf_hud_perfmon_mode(m));   // compact: off for perfmon
+            plat_mem_dmem_watch(m == PERF_MODE_COMPACT);
         }
         g_perf_mode = m;
     }
@@ -402,6 +457,7 @@ static void perf_tick(uint64_t now, uint64_t frame, const MenuTarget *t) {
     uint64_t d = now - g_perf_last_ns;
     bool game = frame != g_perf_last_frame;   // (each present of frame generation's made frames has the same number)
     g_perf_last_frame = frame;
+    if (g_perf_mode == PERF_MODE_COMPACT) perf_hud_present(&g_hud, now, game);
     if (!g_perf_last_ns || d > 2000000000ull) {   // first frame, or a stall the window should not average in
         g_perf_win_ns = g_perf_max_ns = 0;
         g_perf_frames = g_perf_game = 0;
@@ -418,6 +474,8 @@ static void perf_tick(uint64_t now, uint64_t frame, const MenuTarget *t) {
         if (g_perf_win_ns >= 500000000ull) {
             double s = 1e9 / (double)g_perf_win_ns;
             g_perf_game_fps = (float)(g_perf_game * s), g_perf_shown_fps = (float)(g_perf_frames * s);
+            if (g_perf_mode == PERF_MODE_COMPACT)
+                perf_hud_texts(t, g_perf_game * s, g_perf_frames * s, strcmp(cfg_value("MKW_FRAMEGEN"), "off") != 0);
             if (strcmp(cfg_value("MKW_FRAMEGEN"), "off"))
                 snprintf(g_perf_text, sizeof g_perf_text, menu_text(UI_PERF_LINE_FPS_FG), g_perf_game * s, g_perf_frames * s);
             else
@@ -598,8 +656,76 @@ static void perf_full_draw(const MenuTarget *t, float scale) {
     ImGui::End();
 }
 
+// compact: a rounded panel in the top right corner, where the game's HUD leaves room (the lap counter and the map are
+// in the other corners at 16:9): the rate in large digits with the frame time and lows beside it, the graph of the last
+// 120 game frames with guides at 16.7 and 33.3 ms and the frames past the target in amber or red, then the picture's
+// lines (FIX or DYN, MKW_FIXED_RES) and the target rate, and on the PS5 the free direct memory. Draw-list calls only.
+static ImU32 perf_sev_col(int sev, int alpha = 255) {
+    return sev == PERF_SEV_BAD ? IM_COL32(255, 92, 80, alpha) : sev == PERF_SEV_WARN ? IM_COL32(255, 196, 64, alpha)
+                                                               : IM_COL32(110, 220, 150, alpha);
+}
+
+static void perf_compact_draw(const MenuTarget *t, float scale) {
+    if (!g_hud_text.fps[0]) return;
+    ImDrawList *dl = g_open.load(std::memory_order_relaxed) ? ImGui::GetBackgroundDrawList() : ImGui::GetForegroundDrawList();
+    ImFont *small = ImGui::GetFont(), *big = pit_heading_font();
+    float fs = ImGui::GetFontSize() * 0.8f, bs = 46 * scale;   // 21 and 46 px at 1080 lines
+    if (!big) big = small;
+    const ImU32 text = IM_COL32(245, 240, 225, 240), dim = IM_COL32(158, 163, 148, 230);
+    float pad = 10 * scale, gap = 6 * scale, w = 300 * scale, graph_h = 44 * scale;
+    ImVec2 fps_sz = big->CalcTextSizeA(bs, FLT_MAX, 0, g_hud_text.fps);
+    float row1 = fmaxf(fps_sz.y, fs * 2.1f);
+    float row3 = fs * (g_hud_text.dmem[0] ? 2.1f : 1.0f);
+    float h = pad * 2 + row1 + gap + graph_h + gap + row3;
+    ImVec2 p0((float)t->width - 16 * scale - w, 16 * scale), p1(p0.x + w, p0.y + h);
+    dl->AddRectFilled(p0, p1, IM_COL32(10, 18, 15, 190), 12 * scale);
+    dl->AddRect(p0, p1, IM_COL32(54, 128, 87, 170), 12 * scale, 0, fmaxf(1.0f, 1.5f * scale));
+    float x = p0.x + pad, y = p0.y + pad, xr = p1.x - pad;
+    // row 1: the rate, and on the right the frame time over the lows
+    dl->AddText(big, bs, ImVec2(x, y + (row1 - fps_sz.y) * 0.5f), perf_sev_col(g_hud_text.fps_sev), g_hud_text.fps);
+    dl->AddText(small, fs, ImVec2(x + fps_sz.x + 4 * scale, y + row1 * 0.5f + fps_sz.y * 0.5f - fs * 1.25f), dim, "FPS");
+    ImVec2 ms_sz = small->CalcTextSizeA(fs, FLT_MAX, 0, g_hud_text.ms);
+    dl->AddText(small, fs, ImVec2(xr - ms_sz.x, y), text, g_hud_text.ms);
+    if (g_hud_text.low1[0]) {
+        ImVec2 a = small->CalcTextSizeA(fs, FLT_MAX, 0, g_hud_text.low01);
+        ImVec2 b = small->CalcTextSizeA(fs, FLT_MAX, 0, g_hud_text.low1);
+        float ly = y + fs * 1.1f;
+        dl->AddText(small, fs, ImVec2(xr - a.x, ly), perf_sev_col(g_hud_text.low01_sev), g_hud_text.low01);
+        dl->AddText(small, fs, ImVec2(xr - a.x - 10 * scale - b.x, ly), perf_sev_col(g_hud_text.low1_sev), g_hud_text.low1);
+    }
+    y += row1 + gap;
+    // row 2: the graph, 0 at the bottom, perf_hud_top_ms at the top; a bar per frame past the target
+    float target = g_hud_text.target_ms > 0 ? g_hud_text.target_ms : 1000.0f / 60;
+    float top = perf_hud_top_ms(target), gy0 = y, gy1 = y + graph_h;
+    dl->AddRectFilled(ImVec2(x, gy0), ImVec2(xr, gy1), IM_COL32(0, 0, 0, 90), 4 * scale);
+    static const float guides[] = {1000.0f / 60, 1000.0f / 30};
+    for (float g : guides) {
+        float gy = gy1 - perf_hud_norm(g, top) * graph_h;
+        dl->AddLine(ImVec2(x, gy), ImVec2(xr, gy), IM_COL32(200, 200, 190, 55), fmaxf(1.0f, scale));
+    }
+    int n = g_hud.count;
+    if (n > 1) {
+        float step = (xr - x) / (float)(PERF_HUD_N - 1), x0 = xr - step * (float)(n - 1);
+        ImVec2 pts[PERF_HUD_N];
+        for (int i = 0; i < n; i++) {
+            float ms = perf_hud_at(&g_hud, i), px = x0 + step * (float)i;
+            pts[i] = ImVec2(px, gy1 - perf_hud_norm(ms, top) * graph_h);
+            int sev = perf_hud_sev_ms(ms, target);
+            if (sev != PERF_SEV_GOOD)
+                dl->AddRectFilled(ImVec2(px - step * 0.5f, pts[i].y), ImVec2(px + step * 0.5f, gy1), perf_sev_col(sev, 150));
+        }
+        dl->AddPolyline(pts, n, IM_COL32(110, 220, 150, 235), 0, fmaxf(1.0f, 1.6f * scale));
+    }
+    y = gy1 + gap;
+    // row 3: lines and target rate; the PS5's free direct memory under them
+    dl->AddText(small, fs, ImVec2(x, y), dim, g_hud_text.res);
+    if (g_hud_text.dmem[0])
+        dl->AddText(small, fs, ImVec2(x, y + fs * 1.1f), perf_sev_col(g_hud_text.dmem_sev), g_hud_text.dmem);
+}
+
 static void perf_draw(const MenuTarget *t, float scale) {
-    if (g_perf_mode == 2) return perf_full_draw(t, scale);
+    if (g_perf_mode == PERF_MODE_FULL) return perf_full_draw(t, scale);
+    if (g_perf_mode == PERF_MODE_COMPACT) return perf_compact_draw(t, scale);
     float w = (float)t->width;
     if (!g_perf_mode || !g_perf_text[0]) return;
     // with the menu open: under its window, over the dimming layout_menu drew before

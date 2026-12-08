@@ -120,7 +120,7 @@ PS5 (تخطيط عناوين الضيف `ps5-high144`)؛ لا يوجد مفسّ�
 | **L1 / R1** | الفئة السابقة / التالية داخل **All settings** |
 
 - **الصفوف السريعة** في الشاشة الأولى تضبط مباشرةً **Master volume** (0–100%) و**Vibration strength** (0–300%) و
-  **Performance HUD** (Off وFPS وFull).
+  **Performance HUD** (Off وFPS وCompact وFull).
 - **All settings** تفتح **Display** و**Graphics** و**Controls** (مع التقاط الأزرار لكل إجراء مباشرةً) و**Audio** و**General**
   و**Advanced** و**Hacks** (فتح كل السائقين والمركبات والملصقات والكأس الخاصة) و**Multiplayer**. تُحفظ التغييرات تلقائيًا في
   `/app0/mkw.ini`.

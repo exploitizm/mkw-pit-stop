@@ -4,8 +4,10 @@ extern "C" {
 #include "input.h"
 }
 
+struct ImFont;
 enum class PitResult { None, Resume, Quit };
 void pit_load_fonts(float scale);
+ImFont *pit_heading_font(void);   // the headings' 72 px font (scaled), for the compact overlay's digits; NULL before
 void pit_open(void);
 PitResult pit_frame(float width, float height, const InputMenuPad &pad, int test_page);
 

@@ -364,6 +364,13 @@ void plat_append_sync(PlatAppend *f) {
     if (f) fsync(f->fd);
 }
 
+int plat_append_close(PlatAppend *f) {
+    if (!f) return 1;
+    int ok = close(f->fd) == 0;
+    free(f);
+    return ok;
+}
+
 PlatFile *plat_file_open(const char *path) {
     char buf[PLAT_PATH_MAX];
     path = posix_path(path, buf);

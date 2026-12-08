@@ -222,7 +222,7 @@ Press **Options + touchpad click** (or **F1** on PC) on any screen ([design note
 | **Cross / Circle** | Confirm / Back (follows your Nintendo or Xbox layout) |
 | **L1 / R1** | Previous / next category in **All settings** |
 
-- **Quick rows:** Master volume (0-100%), Vibration strength (0-300%), Performance HUD (Off, FPS, Full).
+- **Quick rows:** Master volume (0-100%), Vibration strength (0-300%), Performance HUD (Off, FPS, Compact, Full).
 - **All settings:** Display, Graphics, Controls (live button remapping), Audio, General, Advanced, Multiplayer, and
   **Hacks** (dynamic frame rate, unlock all drivers, vehicles, stickers and the Special Cup). Mods can add pages.
 - Changes save automatically to `mkw.ini` in the title folder.

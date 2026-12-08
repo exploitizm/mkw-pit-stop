@@ -16,6 +16,7 @@
 #include <stdbool.h>
 #include "ps5_input.h"
 #include "ps5_motion.h"
+#include "platform/ps5_triggers.h"
 #ifndef SDL_STANDARD_GRAVITY
 #define SDL_STANDARD_GRAVITY 9.80665f
 #endif
@@ -495,8 +496,10 @@ static void pads_update(void) {
             if (p == 0) ps5_raw_held0 = latest->buttons, ps5_raw_connected0 = latest->connected;
             Ps5PadSample raw = ps5_sample_of(latest);
             input_ps5_update(sample, (connected & (1u << p)) && latest->connected, &raw);
+            ps5_triggers_feed(p, sample->valid, raw.l2, raw.r2, raw.lx);   // atomic stores (platform/ps5_triggers.c)
         } else {
             input_ps5_update(sample, (connected & (1u << p)) != 0, NULL);
+            if (!sample->valid) ps5_triggers_feed(p, 0, 0, 0, 128);
         }
         if (p == 0 && (interrupted || was_valid != sample->valid)) menu_pad_generation++;
         if (sample->valid && !was_valid) {

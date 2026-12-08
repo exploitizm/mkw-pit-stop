@@ -160,6 +160,7 @@ static void headroom_main(void *arg) {
             if (largest != UINT64_MAX && plat_heap_guard(largest, note, sizeof note))
                 rt_log("vk: title heap granularity %s", note);
         }
+        plat_mem_dmem_watch_tick();   // the compact overlay's free memory (MKW_PERF_OVERLAY=compact), off the present thread
 #endif
         uint64_t min_ms = plat_mem_dmem_avail() < (128ull << 20) ? 150u : GOV_MIN_MS;
         if (RT_KNOB_ON(gov_limit) && gov_last && now - gov_last < min_ms * 1000000ull) continue;

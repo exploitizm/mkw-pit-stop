@@ -266,13 +266,41 @@ void ps5_mem_log_census(const char *tag) { log_backed_totals(tag ? tag : "census
 
 void plat_mem_census_log(const char *tag) { ps5_mem_log_census(tag); }
 
+// The last answers of plat_mem_dmem_free_total and plat_mem_dmem_avail, for plat_mem_dmem_last (the compact overlay):
+// relaxed atomics, written by whichever thread asked, read by the present thread without a call or a lock.
+static struct { uint64_t free_total, largest, at_ns; int watch; } dmem_last;
+
 uint64_t plat_mem_dmem_free_total(void) {
     int64_t dmem_total = sceKernelGetDirectMemorySize();
     if (dmem_total <= 0) return UINT64_MAX;
     int areas, cut;
     uint64_t total = dmem_free_scan(dmem_total, &areas, &cut);
-    return cut && !areas ? UINT64_MAX : total + ps5_mem_zero_pool_bytes();   // (no area and cut: another thread's
-                                                                              // scan was running; the pool: dmem_avail)
+    if (cut && !areas) return UINT64_MAX;   // (no area and cut: another thread's scan was running)
+    total += ps5_mem_zero_pool_bytes();     // (the pool: dmem_avail)
+    __atomic_store_n(&dmem_last.free_total, total, __ATOMIC_RELAXED);
+    __atomic_store_n(&dmem_last.at_ns, plat_now_ns(), __ATOMIC_RELEASE);
+    return total;
+}
+
+void plat_mem_dmem_watch(int on) { __atomic_store_n(&dmem_last.watch, on, __ATOMIC_RELAXED); }
+
+// The headroom thread, each tick: a scan of the free areas (up to DMEM_SCAN_CALLS calls) once a second while the
+// compact overlay is up; nothing otherwise.
+void plat_mem_dmem_watch_tick(void) {
+    if (!__atomic_load_n(&dmem_last.watch, __ATOMIC_RELAXED)) return;
+    uint64_t at = __atomic_load_n(&dmem_last.at_ns, __ATOMIC_ACQUIRE);
+    if (at && plat_now_ns() - at < 900000000ull) return;
+    plat_mem_dmem_avail();
+    plat_mem_dmem_free_total();
+}
+
+int plat_mem_dmem_last(uint64_t *free_total, uint64_t *largest, uint64_t *at_ns) {
+    uint64_t at = __atomic_load_n(&dmem_last.at_ns, __ATOMIC_ACQUIRE);
+    uint64_t l = __atomic_load_n(&dmem_last.largest, __ATOMIC_RELAXED);
+    if (!at || !l) return 0;
+    *free_total = __atomic_load_n(&dmem_last.free_total, __ATOMIC_RELAXED);
+    *largest = l, *at_ns = at;
+    return 1;
 }
 
 // MKW_BENCH's memory report (core/diag/bench_mem.c), once a second on its own thread: free direct memory (all areas,
@@ -305,8 +333,11 @@ uint64_t plat_mem_dmem_avail(void) {
     // MKW_ZERO_POOL's units count as free: the guest's next commits take them first, and the pool gives them back
     // when direct memory runs low, so the governor packs and trims no more than without it.
     // Bounded by dmem_total (matching RADV's alloc range): INT64_MAX reported a phantom unallocatable 68 MiB tail.
-    if (sceKernelAvailableDirectMemorySize(0, dmem_end, PS5_MEM_UNIT, &phys, &avail) == 0)
-        return (uint64_t)avail + ps5_mem_zero_pool_bytes();
+    if (sceKernelAvailableDirectMemorySize(0, dmem_end, PS5_MEM_UNIT, &phys, &avail) == 0) {
+        uint64_t v = (uint64_t)avail + ps5_mem_zero_pool_bytes();
+        __atomic_store_n(&dmem_last.largest, v ? v : 1, __ATOMIC_RELAXED);   // (0 reads as "none yet")
+        return v;
+    }
     return UINT64_MAX;
 }
 

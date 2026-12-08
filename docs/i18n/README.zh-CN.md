@@ -1,4 +1,4 @@
-<!-- translated from README.md 84c6832c04b6 body 9b07bf4b9e1f -->
+<!-- translated from README.md b18b113f48f7 body dbf5f724a827 -->
 
 <p align="center"><img src="../images/icon.svg" width="144" alt="Mario Kart World: Pit Stop icon"></p>
 
@@ -151,7 +151,7 @@ dump。
 | **L1 / R1** | 在 **All settings** 中切换到上一个 / 下一个分类 |
 
 - 第一屏的**快捷行**可实时调整 **Master volume**（0–100%）、**Vibration strength**（0–300%）和 **Performance HUD**
-  （Off、FPS、Full）。
+  （Off、FPS、Compact、Full）。
 - **All settings** 打开 **Display**、**Graphics**、**Controls**（可实时为每个动作捕获按键）、**Audio**、**General**、
   **Advanced**、**Hacks**（解锁所有车手、车辆、贴纸和特别杯）和 **Multiplayer**。更改会自动保存到 `/app0/mkw.ini`。
 
