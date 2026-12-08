@@ -2,6 +2,7 @@
 
 from compression import zstd
 import hashlib
+import os
 from pathlib import Path
 import struct
 import sys
@@ -308,3 +309,30 @@ def test_remove_stale(tmp_path: Path) -> None:
         (dst / f).write_bytes(b"1")
     prepare.remove_stale(src, dst, "1.8.0")
     assert sorted(p.relative_to(dst).as_posix() for p in dst.rglob("*")) == ["a", "a/keep"]
+
+
+@pytest.mark.parametrize("which", ["exefs", "romfs"])
+@pytest.mark.parametrize("compressed", [False, True])
+def test_nup_resume_rechecks_same_sized_files_and_legacy_stamps(tmp_path, which, compressed):
+    package = tmp_path / "upgrade.nup"
+    files = {"version.bin": b"new-data", "same.bin": b"unchanged"}
+    _build_nup(
+        package,
+        [(1, 0, nup.KIND_BASE, files if which == "exefs" else {}, files if which == "romfs" else {})],
+        compress_names={"version.bin", "same.bin"} if compressed else set(),
+    )
+    dest = tmp_path / which
+    dest.mkdir()
+    (dest / "version.bin").write_bytes(b"old-data")
+    (dest / "same.bin").write_bytes(b"unchanged")
+    os.utime(dest / "same.bin", (1, 1))
+    stamp = tmp_path / "unpacked.stamp"
+    with nup.NupReader(package) as reader:
+        # A previous copier may have declared success after keeping the wrong same-sized file.
+        stamp.write_text(f"{reader.toc_sha256.hex()}:{which}:{len(files)}\n")
+        assert reader.unpack_tree(which, dest, stamp_file=stamp) == len(files)
+        assert (dest / "version.bin").read_bytes() == b"new-data"
+        assert (dest / "same.bin").stat().st_mtime == 1
+        assert stamp.read_text().strip().endswith(":checked")
+        assert reader.unpack_tree(which, dest, stamp_file=stamp) == len(files)
+        assert (dest / "same.bin").stat().st_mtime == 1

@@ -57,3 +57,5 @@ C sources the tests here build with the compiler at hand and run:
 | `t_ps5_pad.c` | `test_ps5_haptics_speaker.py` | The DualSense pieces in three builds (`-DPART=1` the DSP, `2` `ps5_haptics.c`, `3` `ps5_pad_speaker.c`; threaded with `-DTHREADS`); prints ok or the failed check |
 | `t_ps5_motion.c` | `test_ps5_motion.py` | The DualSense six-axis pieces in two builds (`-DPART=1` `ps5_motion.c`, `2` `ps5_motion_pad.c` with stubs); prints ok or the failed check |
 | `t_sparse_defer.c` | `test_sparse_defer.py` | The deferred-unbind model: scenarios and a random run (threaded with `-DTHREADS`); prints ok or the failed check |
+
+| `test_input_script.py` | Time trials choose 1.9.0 course layouts before the time-trial menu |

@@ -118,7 +118,9 @@ static void prepared_init(void *param) {
     if (pack_is(pk) && (prepared_pack = pack_open(pk)))
         prepared_count = pack_entries(prepared_pack, PACK_ROMFS, &prepared_entries);
     rt_log("gfx_shader: prepared SPIR-V from %s%s", prepared_dir, prepared_pack ? ".nup" : "");
-    gfx_shader_pack_open(prepared_dir);
+    // With the .nup, a shaders.pack left in the folder (a PC setup's) is not read: the boot would load and keep every
+    // program in it, 2.3 GiB more on the PS5 and out of memory in 1.9.0's first Knockout race (T-037, 08/12/2026).
+    if (!prepared_pack) gfx_shader_pack_open(prepared_dir);
 }
 
 static int entry_named(const void *name, const void *e) { return strcmp(name, ((const PackEntry *)e)->name); }

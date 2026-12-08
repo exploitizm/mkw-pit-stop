@@ -1,6 +1,6 @@
 """Clean-room NUP (NX Package v1) reader and extractor for unencrypted Switch 1/2 dumps.
 
-Why: players often store their decrypted Mario Kart World dump (1.0.0, or with its 1.8.0 update) as a single .nup container rather than a loose
+Why: players often store their decrypted Mario Kart World dump (1.0.0, 1.8.0 or 1.9.0) as a single .nup container rather than a loose
 exefs/ + romfs/ folder. Reading NUP directly (verifying exefs/main's build ID before unpacking 23 GB) lets both the
 desktop setup and the PS5 builder accept .nup inputs with no console keys or external tools.
 
@@ -371,7 +371,9 @@ class NupReader:
                     f"{self.path.name}: holds only an update, no base game: its RomFS has {n_romfs} files, {v.name} has "
                     f"~{v.romfs_files} (use a .nup or dump folder with the base game, or with the update merged in)"
                 )
-            raise NupError(f"{self.path.name}: RomFS has {n_romfs} files, {v.name} has ~{v.romfs_files} (incomplete copy)")
+            raise NupError(
+                f"{self.path.name}: RomFS has {n_romfs} files, {v.name} has ~{v.romfs_files} (incomplete copy)"
+            )
         return v
 
     def unpack_tree(
@@ -381,9 +383,11 @@ class NupReader:
         progress_cb: Callable[[int, int], None] | None = None,
         stamp_file: Path | None = None,
     ) -> int:
-        """Unpack 'exefs' or 'romfs' into dst_dir, skipping files already present with matching size (or stamp)."""
+        """Unpack a tree, keeping an existing file only when its size and SHA-256 match (or a checked stamp)."""
         tree = self.exefs if which == "exefs" else self.romfs
-        stamp_key = f"{self.toc_sha256.hex()}:{which}:{len(tree)}"
+        # Invalidate stamps written by the size-only copier: an interrupted version switch could have
+        # kept another version's same-sized files and then stamped them as complete (upstream #1077).
+        stamp_key = f"{self.toc_sha256.hex()}:{which}:{len(tree)}:checked"
         if stamp_file and stamp_file.is_file() and stamp_file.read_text(encoding="utf-8").strip() == stamp_key:
             return len(tree)
         dst_dir.mkdir(parents=True, exist_ok=True)
@@ -391,7 +395,11 @@ class NupReader:
         done = 0
         for rel, entry in tree.items():
             out_path = dst_dir / rel
-            if not (out_path.is_file() and out_path.stat().st_size == entry.size):
+            kept = out_path.is_file() and out_path.stat().st_size == entry.size
+            if kept:
+                with out_path.open("rb") as existing:
+                    kept = hashlib.file_digest(existing, "sha256").digest() == entry.sha256
+            if not kept:
                 self.unpack_entry(entry, out_path)
             done += 1
             if progress_cb and (done % 500 == 0 or done == total):
@@ -417,7 +425,9 @@ def main() -> int:
             v = reader.check_mkw(VERSIONS, 0.95)
             n_exe, n_rom = len(reader.exefs), len(reader.romfs)
             if args.cmd == "check":
-                print(f"OK: {args.nup.name}: MKW {v.name}, {n_exe} exefs files, {n_rom} romfs files, uuid={reader.uuid.hex()}")
+                print(
+                    f"OK: {args.nup.name}: MKW {v.name}, {n_exe} exefs files, {n_rom} romfs files, uuid={reader.uuid.hex()}"
+                )
                 return 0
             reader.unpack_tree("exefs", args.out / "exefs")
             if not args.exefs_only:

@@ -49,6 +49,7 @@ from plugin_glue import plugin_ninja, plugin_table
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "i18n"))
 import catalog  # noqa: E402  (tools/i18n: the menu texts of every language, from i18n/*.po)
 from layout import output_lock, placement_defines, read_checked
+from nup_writer import write_nup
 
 WORK = ROOT / "build/ps5-game"
 # The runtime's console profile, used by default when present (--pgo-use-runtime); kept out of git (taken from a
@@ -376,6 +377,8 @@ def main() -> int:
     parser.add_argument("--ext", type=Path, action="append", default=[], metavar="DIR",
                         help="link the extension in this folder in (docs/project/extensions.md); repeatable")
     parser.add_argument("--exefs", type=Path, help="local extracted ExeFS for the built-in module hashes")
+    parser.add_argument("--spirv", type=Path, metavar="DIR",
+                        help="the translator's SPIR-V folder (translate.py --out), packaged as spirv.nup")
     parser.add_argument("--plugin", type=Path, action="append", default=[], metavar="DIR",
                         help="link the plugin in this folder in (runtime/plugin, tools/plugin/README.md); repeatable")
     parser.add_argument("--gen-opt", choices=("O1", "O2"), default="O1",
@@ -415,6 +418,9 @@ def main() -> int:
     if pgo_use is not None and not pgo_use.is_file():
         parser.error(f"--pgo-use: {pgo_use} is not a file")
     exefs = args.exefs.resolve() if args.exefs else None
+    spirv = args.spirv.resolve() if args.spirv else None
+    if spirv is not None and not spirv.is_dir():
+        parser.error(f"--spirv: {spirv} is not a folder")
     includes = [path.resolve() for path in args.include]
     libraries = [path.resolve() for path in args.library]
     stack = args.stack.resolve()
@@ -491,8 +497,48 @@ def main() -> int:
         for source in sorted(exefs.iterdir()):
             if source.is_file() and not source.name.startswith("."):
                 shutil.copy2(source, destination / source.name)
+    package_shaders(package, spirv)
     print(package)
     return 0
+
+
+# The PC setup's shader files, which the PS5 title must not get: with spirv/shaders.pack the boot loads every program
+# and keeps it, and pipeline-pairs.bin builds every pair the programs can form. On the console that took the runtime's
+# C heap from 688 to 3030 MiB and the 1.9.0 Knockout Tour ran out of memory in its first race; with spirv.nup but the
+# pairs file it finished at 1741 MiB with 687 out-of-memory reliefs (T-037, 08/12/2026). The title boots from
+# pipeline-keys.bin, which it writes itself as it draws: the console keeps that file across builds, and its records
+# name shaders by program key, so they carry over a game update (1.8.0's file on 1.9.0: 3594 of 3595 built).
+PC_ONLY = ("spirv", "pipeline-pairs.bin")
+
+
+def package_shaders(package: Path, spirv: Path | None) -> None:
+    """spirv.nup from the translator's folder (its .spv and .res.json, as prepare_ps5.py's), written again only when
+    those files changed; the PC-only files out of the package."""
+    for name in PC_ONLY:
+        path = package / name
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+        elif path.exists() or path.is_symlink():
+            path.unlink()
+        else:
+            continue
+        print(f"build_game: removed {name} from the package (PC setup only)")
+    if spirv is None:
+        return
+    keep = lambda name: name.endswith((".spv", ".res.json"))  # noqa: E731
+    key = hashlib.sha256(str(spirv).encode())
+    for entry in sorted(os.scandir(spirv), key=lambda e: e.name):
+        if entry.is_file() and keep(entry.name):
+            st = entry.stat()
+            key.update(f"{entry.name}\0{st.st_size}\0{st.st_mtime_ns}\n".encode())
+    out, stamp = package / "spirv.nup", WORK / "spirv-nup.key"
+    if out.is_file() and stamp.is_file() and stamp.read_text().strip() == key.hexdigest():
+        return
+    part = out.with_name(out.name + ".part")
+    n = write_nup(spirv, part, keep=keep)
+    part.replace(out)
+    stamp.write_text(key.hexdigest() + "\n")
+    print(f"build_game: {n} files in spirv.nup ({out.stat().st_size / 2**20:.0f} MiB)")
 
 
 if __name__ == "__main__":

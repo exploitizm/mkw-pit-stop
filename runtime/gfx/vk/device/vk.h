@@ -1007,6 +1007,7 @@ void vk_pipeline_async_busy(unsigned *inflight, int *building);
 // every program pair of the game copy (pipeline-pairs.bin, vk_pipe_pairs.c).
 void vk_pipeline_prewarm(void);
 VkPipeline vk_pipeline_compute(const GfxShader *cs, const VkPipeInfo **info);
+uint32_t vk_compute_shared_limit(void);   // usable workgroup bytes, including MKW_VK_SHARED_LIMIT
 // The same with the program's FIRST_STORE set (gfx_shader_first_store): 1 only the first invocation's stores, 2 all
 // but them; same layout as vk_pipeline_compute's
 VkPipeline vk_pipeline_compute_first(const GfxShader *cs, uint32_t first, const VkPipeInfo **info);

@@ -1,4 +1,4 @@
-// Event-driven texture-heap free/alloc tracking (MKW_TEXHEAP_HOOKS, game 1.8.0).
+// Event-driven texture-heap free/alloc tracking (MKW_TEXHEAP_HOOKS, game 1.8.0/1.9.0).
 //
 // State encoding per 64 KiB unit in unit_state[u]:
 //   bit 0 (UNIT_FREE):      1 while the unit is free and eligible/discarded; 0 when live/allocated.

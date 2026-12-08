@@ -249,3 +249,10 @@ site texheap main ef0c4 940f5b1f 94dc073f    # bl main+0x4c5d40 -> bl host_texhe
 # dynamic scaling stays locked at 1.0x and render targets do not churn across tiers.
 set fixedres MKW_FIXED_RES 0
 site fixedres main 370014 b9400009 52800009   # ldr w9, [x0] -> mov w9, #0
+
+# The pose bake budgets 48 KiB of workgroup memory. Use the same device-sized whole-pose budget
+# to allocate batch records, count batches and fill them. Older runtimes leave this set off.
+set motionbatch MKW_MOTION_BATCH_PATCH 0
+site motionbatch main 7c2a04 1e270101 94c0b8c3   # fmov s1,w8 -> bl host_motion_budget (patch page + 0xd10)
+site motionbatch main 162e7c 1e270101 94da37a5   # batch count
+site motionbatch main 162f20 1e270121 94da377c   # poses per dispatch

@@ -27,7 +27,7 @@
 </p>
 
 **Pit Stop** (`PPSA99193`) is a PlayStation 5 homebrew port of [**mkw-recomp**](https://github.com/adriadam10/mkw-recomp),
-Adrià's static recompilation of *Mario Kart World* (Nintendo Switch 2, versions **1.8.0** and **1.0.0**).
+Adrià's static recompilation of *Mario Kart World* (Nintendo Switch 2, versions **1.9.0**, **1.8.0** and **1.0.0**).
 
 - **You bring the game.** It is built from your own dump of your own Switch 2 copy. Nothing of the game is in this
   repository or its releases.
@@ -91,7 +91,7 @@ The full list, with what was measured and tried, is in the [PS5 roadmap](docs/ps
 
 | | |
 |---|---|
-| **Your game dump** | *Mario Kart World* **1.8.0** (recommended) or 1.0.0, from your own Switch 2, decrypted: `exefs/` + `romfs/` folders, or a `.nup` file. A console dump with the 1.8.0 update in `updates/917504/` works as it is. |
+| **Your game dump** | *Mario Kart World* **1.9.0**, **1.8.0** (console-tested) or 1.0.0, from your own Switch 2, decrypted: `exefs/` + `romfs/` folders, or a `.nup` file. A console dump with the 1.8.0 update in `updates/917504/` works as it is. |
 | **A jailbroken PS5** | A payload loader (`etaHEN` or `elfldr`), `kstuff`, and **ShadowMountPlus 1.7 Beta 5** or newer. Firmware support follows your jailbreak ([details](docs/ps5/ps5.md)). |
 | **A way to copy files** | An FTP client (FileZilla, WinSCP) with an FTP server on the PS5, or an **exFAT** USB drive. |
 | **A PC** *(optional)* | Only if you build on a PC: Windows 10/11 64-bit, or Linux x86-64 / WSL2, about **30 GB** free, on the same network as the PS5. The builders bring their own Python, zig and glslc. |
@@ -99,7 +99,7 @@ The full list, with what was measured and tried, is in the [PS5 roadmap](docs/ps
 <details>
 <summary>Supported build IDs</summary>
 
-`exefs/main` build ID: 1.8.0 = `d00e4f399e411d06`, 1.0.0 = `9e244438c3d8ef1c`. When a dump has both, 1.8.0 is built.
+`exefs/main` build ID: 1.9.0 = `f5d2aabbe31e639e`, 1.8.0 = `d00e4f399e411d06`, 1.0.0 = `9e244438c3d8ef1c`. The newest supported version in the dump is built.
 </details>
 
 ## Install
@@ -127,7 +127,7 @@ No ready-to-run game is distributed: you install a small **placeholder** title, 
 1. **Put your dump on the console**, for example `/data/mkw/` over FTP (fastest), or anywhere on an exFAT USB drive.
    A `.nup` file works too. The game is played from the dump where it is, so **leave it there** afterwards.
 2. On the **Game files missing** screen, press **Triangle**.
-3. Browse to your dump. A folder that holds the game shows **Mario Kart World 1.8.0** (or 1.0.0) next to its name.
+3. Browse to your dump. A folder that holds the game shows **Mario Kart World 1.9.0** (or 1.8.0/1.0.0) next to its name.
    Open it and press **Square** (for a `.nup`, select the file and press **Cross**).
 
    | Button | Action |
@@ -308,7 +308,7 @@ frame rate (`MKW_DYN_FPS`, on in the PS5 profile) keeps the race at full speed i
 
 From upstream [mkw-recomp](https://github.com/adriadam10/mkw-recomp):
 
-1. Dump Mario Kart World 1.0.0 or 1.8.0 from your Switch 2 (`exefs/` and `romfs/`, decrypted).
+1. Dump Mario Kart World 1.0.0, 1.8.0 or 1.9.0 from your Switch 2 (`exefs/` and `romfs/`, decrypted).
 2. Download the launcher from [mkw-recomp Releases](https://github.com/adriadam10/mkw-recomp/releases): the
    `.AppImage` on Linux (glibc 2.31+), the `.zip` on Windows. About 30 GB free is needed.
 3. Run it, open **Game files**, point it at your dump, press **Prepare**, then **Play**.

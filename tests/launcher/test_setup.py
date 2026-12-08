@@ -278,13 +278,17 @@ def test_romfs_version_matches_main() -> None:
     # #315: 1.0.0's exefs/main with 1.8.0's RomFS passed the file count and crashed while warming up
     import versions
 
-    v100, v180 = versions.VERSIONS
+    v100, v180, v190 = versions.VERSIONS
     res = "System/Resource/ResourceSizeTable."
     r100 = [f"{res}Product.100.Nin_Ounce_NVN2.rsizetable.zs", f"{res}Pilot.100.Nin_Ounce_NVN2.rsizetable.zs"]
     r180 = [f"{res}Product.180.Nin_Ounce_NVN2.rsizetable.zs", "Layout/Title.sarc.zs"]
+    r190 = [f"{res}Product.190.Nin_Ounce_NVN2.rsizetable.zs", "Layout/Title.sarc.zs"]
     assert versions.romfs_mismatch(v100, r100) == "" and versions.romfs_mismatch(v180, r180) == ""
+    assert versions.romfs_mismatch(v190, r190) == ""
     assert versions.romfs_mismatch(v100, r180) == "RomFS 1.8.0, exefs/main 1.0.0"
     assert versions.romfs_mismatch(v180, r100) == "RomFS 1.0.0, exefs/main 1.8.0"
+    assert versions.romfs_mismatch(v180, r190) == "RomFS 1.9.0, exefs/main 1.8.0"
+    assert versions.romfs_mismatch(v190, r180) == "RomFS 1.8.0, exefs/main 1.9.0"
     assert versions.romfs_mismatch(v100, ["Layout/Title.sarc.zs"]) == ""  # no marker: the file count decides
 
 
@@ -694,6 +698,29 @@ def test_nup_titles_layered(tmp_path: Path) -> None:
     n = nup.Nup(out)
     assert n.version == 917504 and n.read(n.files("exefs")["main"]) == b"NSO0 1.0.0"
     assert n.read(n.files("romfs")["a.bin"]) == b"a180" and set(n.files("romfs")) == {"a.bin", "Sub/b", "gone"}
+
+
+def test_nup_extract_checks_bytes_on_version_switch(tmp_path: Path) -> None:
+    # 1.9.0's .nup over a folder of 1.8.0: a file that changed with the same size stayed 1.8.0's (#1077); with
+    # verify_existing its bytes are compared, and a file with the right ones is not written again
+    sys.path.insert(0, str(ROOT / "tools/prepare"))
+    import nup
+
+    mkw = 0x0400C3F00006E000
+    out = tmp_path / "1.9.0.nup"
+    layered_nup(out, [(mkw, 0, {"exefs/main": b"NSO0 1.9.0", "romfs/Mals/MsgMain.msarc": b"msg190",
+                                "romfs/same": b"unchanged"})])  # fmt: skip
+    dst = tmp_path / ODD / "romfs"
+    (dst / "Mals").mkdir(parents=True)
+    (dst / "Mals/MsgMain.msarc").write_bytes(b"msg180")
+    (dst / "same").write_bytes(b"unchanged")
+    os.utime(dst / "same", (1, 1))
+    n = nup.Nup(out)
+    n.extract("romfs", dst)
+    assert (dst / "Mals/MsgMain.msarc").read_bytes() == b"msg180"  # by size alone: kept (a resume)
+    n.extract("romfs", dst, verify_existing=True)
+    assert (dst / "Mals/MsgMain.msarc").read_bytes() == b"msg190"
+    assert (dst / "same").stat().st_mtime == 1
 
 
 def test_copy_removes_other_versions_files(tmp_path: Path) -> None:

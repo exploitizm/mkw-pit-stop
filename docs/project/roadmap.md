@@ -36,7 +36,6 @@ what already shipped is in the [CHANGELOG](../../CHANGELOG.md).
 
 ## 6. Game versions
 
-- 1.0.0 and 1.8.0 work. Each update is a different executable, so another version needs someone who owns it to run the tools on their own dump and contribute the result ([#19](https://github.com/adriadam10/mkw-recomp/issues/19)).
-- 1.8.0 on par with 1.0.0: ultrawide aspect, shadow map size and fixed seed.
+- 1.0.0, 1.8.0 and 1.9.0 work, with the same patch sets (ultrawide aspect, shadow map size, fixed seed). Each update is a different executable, so another version needs someone who owns it to run the tools on their own dump and contribute the result ([#19](https://github.com/adriadam10/mkw-recomp/issues/19)).
 
 <!-- [[[end]]] -->
