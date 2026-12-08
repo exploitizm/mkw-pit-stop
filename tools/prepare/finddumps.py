@@ -81,7 +81,7 @@ def nup_main_version(path: Path) -> str | None:
         nup = Nup(path)
         main = nup.files("exefs").get("main")
         head = nup.read(main)[:0x48] if main else b""
-    except (OSError, ValueError, KeyError, struct.error):
+    except OSError, ValueError, KeyError, struct.error:
         return None
     return BUILDS.get(head[0x40:0x48].hex()) if head[:4] == b"NSO0" else None
 

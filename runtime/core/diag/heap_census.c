@@ -34,8 +34,6 @@
 #define MAX_HEAPS 4096
 #define MAX_DEPTH 16
 #define TOP 15
-#define ROOTS_180 0x37be5f0
-#define EXPHEAP_VT_180 0x363a300
 
 typedef struct {
     uint64_t addr, vt, size, parent;
@@ -122,7 +120,7 @@ static int cmp_backed(const void *a, const void *b) {
 }
 
 static void census(int pass) {
-    uint64_t t0 = plat_now_ns(), roots = rt_main_addr(ROOTS_180), cnt = 0, arr = 0;
+    uint64_t t0 = plat_now_ns(), roots = rt_main_addr(rt_version()->heap_roots), cnt = 0, arr = 0;
     nrows = 0;
     if (rd(roots, &cnt) && rd(roots + 8, &arr)) {
         int32_t n = (int32_t)(uint32_t)cnt;
@@ -171,18 +169,16 @@ static void census(int pass) {
 // address order as a distance in 8-byte units, +0x18 address, +0x20 size. The walk counts blocks by magic (logged, so
 // which one marks a free block is checked on the console, not assumed) and how much of each is backed.
 extern uint64_t nvn_agl_tex_pool_base, nvn_agl_tex_pool_size;
-#define TEXHEAP_VT_180 0x363d030       // the heap's own class (main+0xa92170 stores it after its base's)
-#define TEXHEAP_BASE_VT_180 0x363d120  // its base class's (main+0xa922a0)
 #define TEXHEAP_FREE_MAGIC 0xd15ab1edu
 #define TEXHEAP_SENTINEL 0xad000d1eu
 #define TEXHEAP_MAX_BLOCKS 1000000
 
 int texheap_bounds(uint64_t *out_base, uint64_t *out_size) {
     uint64_t base = __atomic_load_n(&nvn_agl_tex_pool_base, __ATOMIC_ACQUIRE), size = nvn_agl_tex_pool_size;
-    if (!base || rt_version()->number != 180) return 0;
+    if (!base || !rt_version()->texheap_vt) return 0;
     if (!main_base) main_base = rt_main_addr(1) - 1;
     uint64_t h = (base + size + 7) & ~7ull, vt = 0, mbase = 0, msize = 0;
-    if (!rd(h, &vt) || (vt != rt_main_addr(TEXHEAP_VT_180) && vt != rt_main_addr(TEXHEAP_BASE_VT_180)) ||
+    if (!rd(h, &vt) || (vt != rt_main_addr(rt_version()->texheap_vt) && vt != rt_main_addr(rt_version()->texheap_base_vt)) ||
         !rd(h + 0x1c18, &mbase) || !rd(h + 0x1c20, &msize) || !mbase || !msize)
         return 0;
     *out_base = mbase, *out_size = msize;
@@ -195,10 +191,10 @@ int texheap_bounds(uint64_t *out_base, uint64_t *out_size) {
 // fence to reject mid-mutation torn reads; block descriptors live in control object h outside [mbase, mbase+msize).
 int texheap_free_ranges(uint64_t (*out)[2], int max) {
     uint64_t base = __atomic_load_n(&nvn_agl_tex_pool_base, __ATOMIC_ACQUIRE), size = nvn_agl_tex_pool_size;
-    if (!base || rt_version()->number != 180) return -1;
+    if (!base || !rt_version()->texheap_vt) return -1;
     if (!main_base) main_base = rt_main_addr(1) - 1;
     uint64_t h = (base + size + 7) & ~7ull, vt = 0, mbase = 0, msize = 0, d = 0, tail = 0;
-    if (!rd(h, &vt) || (vt != rt_main_addr(TEXHEAP_VT_180) && vt != rt_main_addr(TEXHEAP_BASE_VT_180)) ||
+    if (!rd(h, &vt) || (vt != rt_main_addr(rt_version()->texheap_vt) && vt != rt_main_addr(rt_version()->texheap_base_vt)) ||
         !rd(h + 0x1c18, &mbase) || !rd(h + 0x1c20, &msize) || !rd(h + 0x1bc8, &d) || !rd(h + 0x1bd0, &tail))
         return -1;
     int n = 0;
@@ -232,7 +228,7 @@ static void texheap_census(void) {
     uint64_t base = __atomic_load_n(&nvn_agl_tex_pool_base, __ATOMIC_ACQUIRE), size = nvn_agl_tex_pool_size;
     if (!base) return;
     uint64_t h = (base + size + 7) & ~7ull, vt = 0, mbase = 0, msize = 0, d = 0, tail = 0, t0 = plat_now_ns();
-    if (!rd(h, &vt) || (vt != rt_main_addr(TEXHEAP_VT_180) && vt != rt_main_addr(TEXHEAP_BASE_VT_180)) || !rd(h + 0x1c18, &mbase) || !rd(h + 0x1c20, &msize) ||
+    if (!rd(h, &vt) || (vt != rt_main_addr(rt_version()->texheap_vt) && vt != rt_main_addr(rt_version()->texheap_base_vt)) || !rd(h + 0x1c18, &mbase) || !rd(h + 0x1c20, &msize) ||
         !rd(h + 0x1bc8, &d) || !rd(h + 0x1bd0, &tail)) {
         rt_log("census: texture heap: no control object at %#llx (vtable %#llx): not walked", (unsigned long long)h,
                (unsigned long long)vt);
@@ -297,12 +293,12 @@ void heap_census_start(void) {
     const char *v = cfg_get("MKW_HEAP_CENSUS");
     if (started || !v || atoi(v) <= 0) return;
     started = 1;
-    if (rt_version()->number != 180) {
-        rt_log("census: MKW_HEAP_CENSUS knows the heap layout of game 1.8.0 only: no census");
+    if (!rt_version()->heap_roots || !rt_version()->expheap_vt) {
+        rt_log("census: MKW_HEAP_CENSUS has no verified heap layout for this game version: no census");
         return;
     }
     main_base = rt_main_addr(1) - 1;
-    exp_vt = rt_main_addr(EXPHEAP_VT_180);
+    exp_vt = rt_main_addr(rt_version()->expheap_vt);
     PlatThread *t = plat_thread_new(census_thread, NULL, "heap-census");
     if (!t) {
         rt_log("census: no thread: no census");

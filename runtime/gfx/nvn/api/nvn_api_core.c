@@ -384,8 +384,8 @@ static void pool_label(const pool_t *o, int live) {
 // the compactible heap that manages it, whose control object lies right after the storage.
 uint64_t nvn_agl_tex_pool_base, nvn_agl_tex_pool_size;
 static void agl_tex_pool_note(const Cpu *c, const pool_t *o) {
-    if (o->size < (1ull << 30) || rt_version()->number != 180) return;
-    uint64_t want = rt_main_addr(0xb2d9c8), fp = c->x[29];
+    if (o->size < (1ull << 30) || !rt_version()->texheap_pool_lr) return;
+    uint64_t want = rt_main_addr(rt_version()->texheap_pool_lr), fp = c->x[29];
     for (int k = 0; k < 3 && fp && !(fp & 7) && plat_mem_readable(fp, 16); k++) {
         uint64_t next = *(const uint64_t *)(uintptr_t)fp, lr = *(const uint64_t *)(uintptr_t)(fp + 8);
         if (lr == want) {

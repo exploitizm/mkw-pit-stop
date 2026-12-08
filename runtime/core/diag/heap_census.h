@@ -1,4 +1,4 @@
-// Guest heap census (heap_census.c): MKW_HEAP_CENSUS=1 reads the game's heap tree (1.8.0) every 120 s on its own thread
+// Guest heap census (heap_census.c): MKW_HEAP_CENSUS=1 reads the game's heap tree (1.8.0 and 1.9.0) every 120 s on its own thread
 // and logs how much of the backed guest memory is free inside the game's ExpHeaps ("census: ...").
 #pragma once
 #include <stdint.h>

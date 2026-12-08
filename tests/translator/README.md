@@ -22,3 +22,5 @@ C sources the tests here build with the compiler at hand and run:
 | `t_spirv_images.c` | `test_spirv_images.py` | Runs the actual integer-image shader patcher on synthetic modules, verifies input preservation and the failure-result contract |
 
 | `test_patches_mkw_190.py` | Both 1.9.0 zstd MultiFrame calls reach the host decoder; optional binary database coverage |
+
+| `test_fork_patches.py` | 1.8.0/1.9.0 texture-heap host targets, fixed-resolution flags and optional full ExeFS patch/caller validation |

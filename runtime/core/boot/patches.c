@@ -43,11 +43,11 @@
 #define DISPLAY_SET_HOST 0xf00   // patch page offset of host_display_set (set display, 1.8.0)
 #define LOGIC_HZ_HOST 0xde0      // patch page offset of host_logic_step (set logichz)
 #define LOGIC_IV_HOST 0xdd0      // patch page offset of host_logic_copy (set logichz)
-#define TEXHEAP_ALLOC_HOST 0xdc0 // patch page offset of host_texheap_alloc (set texheap, 1.8.0)
-#define TEXHEAP_FREE_HOST 0xdb0  // patch page offset of host_texheap_free (set texheap, 1.8.0)
-#define TEXHEAP_INIT_HOST 0xda0  // patch page offset of host_texheap_init (set texheap, 1.8.0)
+#define TEXHEAP_ALLOC_HOST 0xdc0 // patch page offset of host_texheap_alloc (set texheap, 1.8.0/1.9.0)
+#define TEXHEAP_FREE_HOST 0xdb0  // patch page offset of host_texheap_free (set texheap, 1.8.0/1.9.0)
+#define TEXHEAP_INIT_HOST 0xda0  // patch page offset of host_texheap_init (set texheap, 1.8.0/1.9.0)
+#define MOTION_BUDGET_HOST 0xd10 // shared-memory budget for the motion bake (1.8.0/1.9.0)
 #define PANE_MATRIX_HOST 0xdf0   // patch page offset of host_pane_matrix (set aspect, 1.8.0), below race_scene.c's
-#define MOTION_BUDGET_HOST 0xd10 // below graphchk_edge.c's last host, at 0xd20 (1.8.0 motion bake)
                                  // 0xe00-0xef0: race_scene.c, one per node (RT_RACE_HOST)
 // The guest functions the sets call or recognise, per game version (version.h; 1.0.0: main+0x233358 RenderBuffer
 // creation, main+0x8eb6b0 the render-buffer allocator setup that main+0x37b520 allocates from, main+0x67aa40 operator
@@ -1267,7 +1267,7 @@ void zstd_patch_hosts(uint64_t page);   // ov_zstd.c
 void bench_patch_hosts(void);           // bench.c
 uint64_t vk_sync_fence_reserved(void);  // gfx/vk/device/vk_sync.c (lock-free atomic load)
 
-// Event-driven texture-heap hooks (set texheap, MKW_TEXHEAP_HOOKS, 1.8.0): lock-free, zero allocations,
+// Event-driven texture-heap hooks (set texheap, MKW_TEXHEAP_HOOKS, 1.8.0/1.9.0): lock-free, zero allocations,
 // zero blocking locks, zero mprotect, zero GPU waits.
 static void host_texheap_init(Cpu *c) {
     static uint64_t fn;

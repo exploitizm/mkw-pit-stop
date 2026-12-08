@@ -260,3 +260,17 @@ set motionbatch MKW_MOTION_BATCH_PATCH 0
 site motionbatch main 275314 1e270101 94d6ae7f   # fmov s1,w8 -> bl host_motion_budget (patch page + 0xd10); 1.8.0's 7c2a04
 site motionbatch main 14377c 1e270101 94db7565   # batch count; 1.8.0's 162e7c
 site motionbatch main 143820 1e270121 94db753c   # poses per dispatch; 1.8.0's 162f20
+
+# Fork texture-heap hooks, verified against 1.9.0 main: caller windows match 1.8.0,
+# callees and x3/x4 managed-range arguments checked by disassembly. All three external
+# alloc calls and the external free call are covered; reset retains its internal free.
+set texheap MKW_TEXHEAP_HOOKS 0
+site texheap main b96fb8 940ddb16 94b2277a   # bl main+0xf0dc10 -> host_texheap_init (page + 0xda0)
+site texheap main 4781dc 94000101 94cea2f5   # bl main+0x4785e0 -> host_texheap_free (page + 0xdb0)
+site texheap main 47673c 94000119 94cea9a1   # bl main+0x476ba0 -> host_texheap_alloc (page + 0xdc0)
+site texheap main 933dc 940f8df1 94de3679   # bl main+0x476ba0 -> host_texheap_alloc (page + 0xdc0)
+site texheap main 93544 940f8d97 94de361f   # bl main+0x476ba0 -> host_texheap_alloc (page + 0xdc0)
+
+# Fixed resolution: same w9 flags and disabled path as 1.8.0; writes scale 1.0.
+set fixedres MKW_FIXED_RES 0
+site fixedres main 43b7d4 b9400009 52800009   # ldr w9, [x0] -> mov w9, #0
