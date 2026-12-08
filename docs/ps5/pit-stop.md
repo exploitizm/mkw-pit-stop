@@ -86,6 +86,9 @@ cells from Controls.
   rumble, Switch 2 and DSU controllers, mouse and keyboard rows, Discord, the update check and start screen, free cores
   (the game crashes) and the 1 ms timer (Windows'), memory mode (mirroring is a discrete card's, untested on shared
   memory), Vulkan validation (no layer in the title), and the freeze keys (keyboard).
+- Rows only the PS5 build has (Controls, T-039): adaptive triggers (`MKW_PS5_TRIGGERS`, at the next start; `always`,
+  active in menus too, and `probe`, each effect played once at start, stay `mkw.ini` values) and trigger strength
+  (`MKW_PS5_TRIGGERS_STRENGTH` 0-1, live) ([ps5_triggers.c](../../runtime/platform/ps5_triggers.c)).
 
 ## Acceptance checks
 

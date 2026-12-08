@@ -1096,6 +1096,24 @@ msgstr ""
 "Bir çubuğun sayılması için ne kadar eğilmesi gerektiği. Çubuk bırakılmışken kart hareket ediyorsa "
 "artırın."
 
+msgctxt "UI_MENU_PS5_TRIGGERS"
+msgid "Adaptive triggers"
+msgstr ""
+
+msgctxt "UI_MENU_PS5_TRIGGERS_DESC"
+msgid ""
+"In races, R2 clicks where the hop starts and tightens as you steer a drift, and L2 clicks where "
+"an item fires. Off in menus. Applies at the next start."
+msgstr ""
+
+msgctxt "UI_MENU_PS5_TRIGGERS_STRENGTH"
+msgid "Trigger strength"
+msgstr ""
+
+msgctxt "UI_MENU_PS5_TRIGGERS_STRENGTH_DESC"
+msgid "How firm the adaptive triggers' click and drift tension are. 0 leaves them loose."
+msgstr ""
+
 msgctxt "UI_MENU_BUTTON_ICONS"
 msgid "Button icons"
 msgstr "Tuş simgeleri"

@@ -1095,6 +1095,24 @@ msgid ""
 "How far a stick must tilt before it counts. Raise it if the kart drifts with the stick at rest."
 msgstr "Canto hai que inclinar un stick para que conte. Súbea se o kart se move co stick solto."
 
+msgctxt "UI_MENU_PS5_TRIGGERS"
+msgid "Adaptive triggers"
+msgstr ""
+
+msgctxt "UI_MENU_PS5_TRIGGERS_DESC"
+msgid ""
+"In races, R2 clicks where the hop starts and tightens as you steer a drift, and L2 clicks where "
+"an item fires. Off in menus. Applies at the next start."
+msgstr ""
+
+msgctxt "UI_MENU_PS5_TRIGGERS_STRENGTH"
+msgid "Trigger strength"
+msgstr ""
+
+msgctxt "UI_MENU_PS5_TRIGGERS_STRENGTH_DESC"
+msgid "How firm the adaptive triggers' click and drift tension are. 0 leaves them loose."
+msgstr ""
+
 msgctxt "UI_MENU_BUTTON_ICONS"
 msgid "Button icons"
 msgstr "Iconas dos botóns"

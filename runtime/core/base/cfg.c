@@ -122,6 +122,9 @@ static const CfgRow rows[] = {
     S("KEYBOARD_MOUSE", "input", "1", "0|1", LIVE),   // the Controls row that turns the keyboard and mouse off for the game (#663)
     S("MOUSE_SENS", "input", "1", "0..10", LIVE),
     S("STICK_DEADZONE", "input", "8", "0..40", LIVE),
+    // the PS5's DualSense adaptive triggers (platform/ps5_triggers.c); the menu shows them on the console only
+    S("PS5_TRIGGERS", "input", "1", "0|1|always|probe", RESTART),
+    S("PS5_TRIGGERS_STRENGTH", "input", "0.65", "0..1", LIVE),
     S("SWITCH2", "input", "0", "0|1|2", RESTART),
     // Cemuhook / DSU motion (input/dsu.c, #435): a server's gyro for a gamepad without one; off unless asked for. The
     // server's address (26760 is the port every DSU server uses) and its slot for player 1 have no menu row
