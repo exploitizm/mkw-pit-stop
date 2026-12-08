@@ -254,3 +254,35 @@ def test_info_lines_say_first_install_or_upgrade(tmp_path: Path) -> None:
     assert prepare_ps5.plan_line(3, 230 << 20, 41, 23 << 30, "the PS5") == (
         "Upgrade: 3 of 44 files changed, 230 MB to send; 23.0 GB on the PS5 stay")
     assert prepare_ps5.plan_line(0, 0, 44, 1, "E:\\") == "Nothing changed: all 44 files on E:\\ are up to date"
+
+
+def test_build_game_packages_spirv_nup_without_pc_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """build_game.py's package: spirv.nup of the .spv/.res.json files, no PC shaders.pack or pipeline-pairs.bin (with
+    them the console's boot loaded every program and ran out of memory, T-037), rewritten only when the files change."""
+    import build_game
+    from nup_reader import NupReader
+
+    monkeypatch.setattr(build_game, "WORK", tmp_path)
+    spirv, package = tmp_path / "spirv", tmp_path / "pkg"
+    spirv.mkdir()
+    (package / "spirv").mkdir(parents=True)
+    (package / "spirv/shaders.pack").write_bytes(b"MKWSPK1\0")
+    (package / "pipeline-pairs.bin").write_bytes(b"pairs")
+    (package / "pipeline-keys.bin").write_bytes(b"keys")  # never the builder's: the console's own stays
+    for name, data in {"a.spv": b"\x03\x02\x23\x07", "a.res.json": b"{}", "a.done": b"x", "shaders.pack": b"p"}.items():
+        (spirv / name).write_bytes(data)
+
+    build_game.package_shaders(package, spirv)
+    nup = package / "spirv.nup"
+    assert not (package / "spirv").exists() and not (package / "pipeline-pairs.bin").exists()
+    assert (package / "pipeline-keys.bin").read_bytes() == b"keys"
+    with NupReader(nup) as reader:
+        assert sorted(reader.romfs) == ["a.res.json", "a.spv"]
+
+    stamp = nup.stat().st_mtime_ns
+    build_game.package_shaders(package, spirv)
+    assert nup.stat().st_mtime_ns == stamp  # unchanged files: not written again
+    (spirv / "b.spv").write_bytes(b"\x03\x02\x23\x07")
+    build_game.package_shaders(package, spirv)
+    with NupReader(nup) as reader:
+        assert len(reader.romfs) == 3
