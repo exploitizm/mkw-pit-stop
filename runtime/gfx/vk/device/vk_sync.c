@@ -958,8 +958,26 @@ static void stall_log(uint64_t value, uint64_t waited_ns, uint64_t res, uint64_t
            __atomic_load_n(&pend_n, __ATOMIC_ACQUIRE), sub, comp, inflight, building);
 }
 
+// Per-thread breakdown of the most recent fence_wait_impl call so nvnSyncWait can split its ledger into
+// PERF_LG_SYNC_REPLAY (pre_rec + rec), PERF_LG_SYNC_SUBQ (vkQueueSubmit2), and true PERF_LG_SYNC_GPU. Why: the
+// PS5 knockout runs' sync_gpu frames (T-025/T-026, 07-08/12/2026) were mostly a part's vkQueueSubmit2 of 15-27 ms
+// with the frame's last part queued behind it (the console holding sceAgcDriverSubmitDcb during a long
+// sceAgcSuspendPoint), while the GPU's own wait stayed under ~5 ms: one ledger kind blamed the GPU for the queue.
+typedef struct { uint64_t fence, replay_ns, subq_ns, gpu_ns; int valid; } SyncWaitSplit;
+static _Thread_local SyncWaitSplit last_wait_split;
+
+int vk_sync_last_wait_split(uint64_t value, uint64_t *replay_ns, uint64_t *subq_ns, uint64_t *gpu_ns) {
+    if (!last_wait_split.valid || last_wait_split.fence != value) return 0;
+    if (replay_ns) *replay_ns = last_wait_split.replay_ns;
+    if (subq_ns) *subq_ns = last_wait_split.subq_ns;
+    if (gpu_ns) *gpu_ns = last_wait_split.gpu_ns;
+    last_wait_split.valid = 0;
+    return 1;
+}
+
 static int fence_wait_impl(uint64_t value, uint64_t timeout_ns, uint64_t *replay_ns) {
     vk_sync_start();
+    last_wait_split.valid = 0;
     plat_mutex_lock(&st_lock);
     int ok;
     uint64_t waited = 0, res = 0, iss = 0, dn = 0;
@@ -986,13 +1004,40 @@ static int fence_wait_impl(uint64_t value, uint64_t timeout_ns, uint64_t *replay
         }
         ok = done >= value;
         if (!ok) waited = kern_now_ns() - t0, res = reserved, iss = issued, dn = done;
-        int log_slow = (rt_trace & RT_TRACE_PERF) && ok && (t1 - t0) >= 20000000ull;
+        int perf_on_now = (rt_trace & RT_TRACE_PERF) != 0;
+        int log_slow = perf_on_now && ok && (t1 - t0) >= 20000000ull;
         uint64_t rs = 0, re = 0;
-        if (log_slow && __atomic_load_n(&rec_val[value & 1023], __ATOMIC_ACQUIRE) == value) {
+        if (perf_on_now && __atomic_load_n(&rec_val[value & 1023], __ATOMIC_ACQUIRE) == value) {
             rs = __atomic_load_n(&rec_start_ns[value & 1023], __ATOMIC_RELAXED);
             re = __atomic_load_n(&rec_end_ns[value & 1023], __ATOMIC_RELAXED);
         }
         plat_mutex_unlock(&st_lock);
+        if (perf_on_now) {
+            uint64_t tot_ns = t1 > t0 ? t1 - t0 : 0;
+            uint64_t rep_part = 0, subq_part = 0, gpu_part = 0;
+            int have_rec = (rs > 0 && re >= rs);
+            int have_sub = (sn > 0);
+            if (have_rec) {
+                uint64_t re_c = re < t0 ? t0 : (re > t1 ? t1 : re);
+                rep_part = re_c - t0;
+                if (have_sub) {
+                    uint64_t sn_c = sn < re_c ? re_c : (sn > t1 ? t1 : sn);
+                    subq_part = sn_c - re_c;
+                    gpu_part = t1 > sn_c ? t1 - sn_c : 0;
+                } else {
+                    subq_part = t1 > re_c ? t1 - re_c : 0;
+                }
+            } else if (have_sub) {
+                uint64_t sn_c = sn < t0 ? t0 : (sn > t1 ? t1 : sn);
+                if (waited_replay) rep_part = sn_c - t0;
+                else subq_part = sn_c - t0;
+                gpu_part = t1 > sn_c ? t1 - sn_c : 0;
+            } else {
+                if (waited_replay) rep_part = tot_ns;
+                else gpu_part = tot_ns;
+            }
+            last_wait_split = (SyncWaitSplit){value, rep_part, subq_part, gpu_part, 1};
+        }
         if (log_slow) {
             double tot = (double)(t1 - t0) / 1e6;
             double pre = (rs > t0) ? (double)(rs - t0) / 1e6 : 0.0;

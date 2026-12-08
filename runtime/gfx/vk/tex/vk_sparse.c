@@ -34,6 +34,7 @@
 #include "vk.h"
 #include "vk_defaults.h"
 #include "vk_sparse_stale.h"
+#include "vk_sparse_defer.h"
 #ifdef __PROSPERO__
 int sceKernelGetPageTableStats(int *cpu_total, int *cpu_free, int *gpu_total, int *gpu_free);
 #endif
@@ -101,6 +102,7 @@ typedef struct SparseImg {
     // pUnmap->hVirtualMemory in mem_mapper.c, and the device lost (620.70.06, RTX 5070 Ti, 09/11/2026).
     uint64_t bind_fence;
 
+    SparseDefer dfr;              // MKW_SPARSE_UNBIND_DEFER: stale blocks still mapped, unbound later (vk_sparse_defer.h)
     uint8_t *dirty;               // bound changed since the last flush; listed in dl
     uint32_t *dl;
     int ndl, cdl;
@@ -141,6 +143,11 @@ static uint32_t stale_gen;
 static int64_t stale_hit;   // blocks the current request made stale (sp_lock)
 static uint64_t img_ids;
 static int64_t n_stale, n_stale_reqs, n_bind_blocks, n_unbind_blocks;
+// MKW_SPARSE_UNBIND_DEFER (sp_lock; dfr_live also read without it): blocks queued in all images, the frame the oldest
+// went in, and for the log the calls that unbound them, the blocks they unbound, the ones bound again before, and the
+// largest queue.
+static int order_on(void);
+static uint64_t dfr_live, dfr_since, dfr_calls, dfr_blocks, dfr_cancels, dfr_peak, dfr_pt_relief;
 static int64_t pt_cpu_took, pt_cpu_gave, pt_gpu_took, pt_gpu_gave;
 static VmaAllocation *dying_tails;   // tail memory of destroyed images: freed behind the next submission
 static int ndying_tails, cdying_tails, ntail_pending;
@@ -429,6 +436,19 @@ static void mark_dirty(SparseImg *s, size_t i) {
     s->dl[s->ndl++] = (uint32_t)i;
 }
 
+// MKW_SPARSE_UNBIND_DEFER (sp_lock held): a queued block's reference dropped (its image goes away), or the block unbound
+// now (bound[] already NULL: the next call unbinds it; the slot is reaped behind the next submission if nothing else
+// names it).
+static void dfr_unref_cb(void *ctx, uint32_t blk, void *slot) {
+    (void)ctx, (void)blk;
+    slot_unref(slot);
+}
+static void dfr_flush_cb(void *ctx, uint32_t blk, void *slot) {
+    SparseImg *s = ctx;
+    if (!s->bound[blk]) mark_dirty(s, blk);
+    slot_unref(slot);
+}
+
 // Block i of s: its layer, level and position in blocks.
 static void blk_pos(const SparseImg *s, uint32_t i, uint32_t *layer, uint32_t *l, uint32_t *bx, uint32_t *by) {
     uint32_t r = i % s->nblk, lv = 0;
@@ -498,6 +518,45 @@ static int stale_on(void) {
     return v;
 }
 
+// MKW_SPARSE_UNBIND_DEFER (default 0; 1; "ab": in the B blocks): the blocks MKW_SPARSE_STALE unbinds stay mapped and go
+// out later in a vkQueueBindSparse call of their own, never with a layer's binds (vk_sparse_defer.h says why: T-029,
+// 59 of 61 sync_subq stalls of 15 ms or more after a call binding a terrain layer and unbinding the old copy). They go
+// when MKW_SPARSE_UNBIND_EVERY frames (default 1800: 30 s, the time a knockout race takes to stream ~1-2 layers per
+// array) have passed since the oldest went in, when MKW_SPARSE_UNBIND_CAP blocks are queued (default 8,192: ~6 layers
+// of the BC6H array, ~250 page-table units of the 7,400 a 2-rally knockout keeps free), when either page-table pool
+// has fewer than 1,024 units free, or at once when the switch is off (the A blocks of "ab"). Needs MKW_SPARSE_ORDER
+// (the default): the extra call takes its own value on the order timeline.
+static int defer_mode(void) {
+    static int v = -1;
+    if (v < 0) {
+        v = rt_knob("SPARSE_UNBIND_DEFER", "0");
+        if (v && !order_on()) v = 0, rt_log("vk: sparse: MKW_SPARSE_UNBIND_DEFER needs MKW_SPARSE_ORDER: off");
+    }
+    return v;
+}
+static uint64_t defer_num(const char *key, uint64_t def, uint64_t lo, uint64_t hi) {
+    const char *e = cfg_get(key);
+    if (!e || !*e) return def;
+    char *end;
+    unsigned long long n = strtoull(e, &end, 10);
+    if (*end || n < lo || n > hi) {
+        rt_log("vk: sparse: %s=%s is not a number from %llu to %llu: %llu", key, e, (unsigned long long)lo,
+               (unsigned long long)hi, (unsigned long long)def);
+        return def;
+    }
+    return n;
+}
+static uint64_t defer_every(void) {
+    static uint64_t v;
+    if (!v) v = defer_num("MKW_SPARSE_UNBIND_EVERY", 1800, 1, 1000000);
+    return v;
+}
+static uint64_t defer_cap(void) {
+    static uint64_t v;
+    if (!v) v = defer_num("MKW_SPARSE_UNBIND_CAP", 8192, 1, 1u << 22);
+    return v;
+}
+
 // A generation for one bulk request (or an image's first binds), never 0 (0: no claim, vk_sparse_stale.h).
 static uint32_t stale_next_gen(void) {
     if (!++stale_gen) ++stale_gen;
@@ -524,7 +583,11 @@ static void bind_page(VkCtx *c, SparseImg *s, uint64_t p, uint32_t gen) {
             size_t i = (size_t)layer * s->nblk + s->blk0[l] + (y / s->gh) * s->bx[l] + x / s->gw;
             Slot *want = mapped ? slot_get(c, s, pa, sy * (s->ntw / s->gw) + sx, L, s->bx[l] - x / s->gw) : NULL;
             if (want == s->bound[i]) continue;
-            if (want) want->refs++;
+            if (want) {   // a block queued for a deferred unbind is live again: its unbind is cancelled
+                Slot *held = sd_cancel(&s->dfr, (uint32_t)i);
+                if (held) slot_unref(held), dfr_live--, dfr_cancels++;
+                want->refs++;
+            }
             if (s->bound[i]) slot_unref(s->bound[i]);
             s->bound[i] = want;
             mark_dirty(s, i);
@@ -532,9 +595,17 @@ static void bind_page(VkCtx *c, SparseImg *s, uint64_t p, uint32_t gen) {
             if (want && stale_on() && sparse_stale_claim(&want->own, s->id, (uint32_t)i, gen, &old) &&
                 old < (size_t)s->layers * s->nblk && s->bound[old] == want) {
                 s->bound[old] = NULL;   // refs stay above 0: block i holds one
-                slot_unref(want);
-                mark_dirty(s, old);
                 n_stale++, stale_hit++;
+                // MKW_SPARSE_UNBIND_DEFER: queued with its reference (the GPU still maps the slot there) unless a bind of
+                // it is already pending (then it goes in that call, as without the switch)
+                if (RT_KNOB_ON(defer_mode()) && !s->dirty[old] &&
+                    sd_push(&s->dfr, (size_t)s->layers * s->nblk, old, want)) {
+                    if (!dfr_live++) dfr_since = __atomic_load_n(&gfx_counters.frames, __ATOMIC_RELAXED);
+                    if (dfr_live > dfr_peak) dfr_peak = dfr_live;
+                } else {
+                    slot_unref(want);
+                    mark_dirty(s, old);
+                }
             }
         }
     }
@@ -1030,6 +1101,8 @@ uint64_t vk_sparse_destroy(VkImage img) {
                    s->w, s->h, s->layers, (int)s->fmt, (unsigned long long)(s->va_size >> 20), (long long)n_images - 1);
         for (size_t i = 0; i < (size_t)s->layers * s->nblk; i++)
             if (s->bound[i]) slot_unref(s->bound[i]);
+        dfr_live -= s->dfr.live;   // its queued unbinds go with it (the image's own address space goes away)
+        sd_free(&s->dfr, dfr_unref_cb, NULL);
         if (s->ndl) ndirty--;   // binds not issued yet: the image goes away first
         if (s->tail_pending) ntail_pending--;
         if (s->tail_alloc) {
@@ -1245,6 +1318,118 @@ int vk_sparse_binds_queued(void) {
     return __atomic_load_n(&ndirty, __ATOMIC_RELAXED) || __atomic_load_n(&ntail_pending, __ATOMIC_RELAXED);
 }
 
+// MKW_SPARSE_UNBIND_DEFER, without sp_lock (the decision is made again under it): 0 nothing due, 1 maybe due, 2 due
+// because a page-table pool is short (read at most once a frame, only with blocks queued).
+static int dfr_check(void) {
+    if (!__atomic_load_n(&dfr_live, __ATOMIC_RELAXED)) return 0;
+    uint64_t f = __atomic_load_n(&gfx_counters.frames, __ATOMIC_RELAXED);
+    static uint64_t pt_frame;
+    static int pt_short;
+    if (pt_frame != f + 1) {
+        pt_frame = f + 1;
+        PtUnits u = pt_units();
+        pt_short = u.ok && (u.cpu < 1024 || u.gpu < 1024);
+        if (pt_short) dfr_pt_relief++;
+    }
+    if (pt_short) return 2;
+    return sd_due(__atomic_load_n(&dfr_live, __ATOMIC_RELAXED), defer_cap(), f,
+                  __atomic_load_n(&dfr_since, __ATOMIC_RELAXED), defer_every(), RT_KNOB_ON(defer_mode()), 0);
+}
+
+static int64_t ncalls;   // vkQueueBindSparse calls (issue_binds)
+// Queue lock and sp_lock held: one vkQueueBindSparse of every bind queued (dirty lists and tails), on the order timeline.
+static void issue_binds(VkCtx *c, uint64_t fence, int on_, int *log_bind) {
+    int ni = 0, nb = 0, total = 0, no = 0, nm = 0, mtotal = 0;
+    for (SparseImg *s = images; s; s = s->next) {
+        total += s->ndl;
+        if (s->tail_pending) total += (int)(s->layers * s->tail_blocks), mtotal += (int)tail_count(s);
+    }
+    VkSparseImageMemoryBindInfo *ib = malloc(sizeof *ib * (size_t)(ndirty + ntail_pending));
+    VkSparseImageMemoryBind *bb = malloc(sizeof *bb * (size_t)(total ? total : 1));
+    VkSparseImageOpaqueMemoryBindInfo *ob = malloc(sizeof *ob * (size_t)(ntail_pending ? ntail_pending : 1));
+    VkSparseMemoryBind *mb = malloc(sizeof *mb * (size_t)(mtotal ? mtotal : 1));
+    if (!ib || !bb || !ob || !mb) rt_fatal("vk: out of memory (sparse binds)");
+    for (SparseImg *s = images; s; s = s->next) {
+        if (!s->tail_pending) continue;
+        tail_binds(s, &ib[ni], bb + nb, &ob[no], mb + nm);
+        s->bind_fence = fence;
+        nb += (int)ib[ni].bindCount, nm += (int)ob[no].bindCount;
+        if (ib[ni].bindCount) ni++;
+        if (ob[no].bindCount) no++;
+        s->tail_pending = 0;
+    }
+    ntail_pending = 0;
+    int blocks = 0, merge = merge_on(), run1 = 0, run_max = 0;
+    for (SparseImg *s = images; s; s = s->next) {
+        if (!s->ndl) continue;
+        if (merge) qsort(s->dl, (size_t)s->ndl, sizeof *s->dl, by_u32);
+        int nb0 = nb;
+        s->bind_fence = fence;   // submission `fence` waits for this bind (bind_sem, or order_tl)
+        for (int k = 0; k < s->ndl;) {
+            int run = merge ? run_len(s, k) : 1;
+            run1 += run == 1, run_max = run > run_max ? run : run_max;
+            if (s->bound[s->dl[k]]) n_bind_blocks += run;
+            else n_unbind_blocks += run;
+            bb[nb++] = make_bind(s, s->dl[k], (uint32_t)run);
+            for (int j = 0; j < run; j++) s->dirty[s->dl[k + j]] = 0;
+            k += run;
+        }
+        ib[ni++] = (VkSparseImageMemoryBindInfo){.image = s->img, .bindCount = (uint32_t)(nb - nb0), .pBinds = bb + nb0};
+        blocks += s->ndl;
+        s->ndl = 0;
+    }
+    ndirty = 0;
+    uint64_t wait = on_ ? order_val : fence - 1, sig = on_ ? ++order_val : 0;
+    if (!on_ && !bind_sem) {
+        VkSemaphoreCreateInfo si = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+        if (vkCreateSemaphore(c->device, &si, NULL, &bind_sem) != VK_SUCCESS) rt_fatal("vk: sparse bind semaphore");
+    }
+    VkTimelineSemaphoreSubmitInfo tl = {.sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO,
+                                        .waitSemaphoreValueCount = wait ? 1u : 0u, .pWaitSemaphoreValues = &wait,
+                                        .signalSemaphoreValueCount = 1, .pSignalSemaphoreValues = &sig};
+    VkBindSparseInfo bi = {.sType = VK_STRUCTURE_TYPE_BIND_SPARSE_INFO, .pNext = &tl,
+                           .waitSemaphoreCount = wait ? 1u : 0u, .pWaitSemaphores = on_ ? &order_tl : &c->timeline,
+                           .imageOpaqueBindCount = (uint32_t)no, .pImageOpaqueBinds = ob,
+                           .imageBindCount = (uint32_t)ni, .pImageBinds = ib, .signalSemaphoreCount = 1,
+                           .pSignalSemaphores = on_ ? &order_tl : &bind_sem};
+    if (on_) bind_val = sig;
+    else binary_pending = 1;
+    if (on_ && cpu_wait_mode() == 2) cpu_wait(c, wait);
+    uint64_t t0 = plat_now_ns();
+    const char *prev = hang_mark_val("sparse: vkQueueBindSparse", sig);
+    PtUnits pt0 = pt_units();
+    VkResult r = vkQueueBindSparse(c->gfx_queue, 1, &bi, VK_NULL_HANDLE);
+    pt_note(pt0, pt_units());
+    hang_mark(prev);
+    if (r == VK_SUCCESS && on_) vk_sparse_order_submitted(sig);
+    uint64_t dt = plat_now_ns() - t0;
+    perf_ledger(PERF_LG_SPARSE, dt);
+    if (r != VK_SUCCESS || dt > 100000000ull)
+        rt_log("vk: sparse bind %d blocks in %d images took %.1f ms (VkResult=%d)", blocks, ni, dt / 1e6, (int)r);
+    if (r != VK_SUCCESS) {
+        if (r == VK_ERROR_DEVICE_LOST) vk_exec_recent_log();
+        rt_fatal("vk: vkQueueBindSparse of %d binds failed (%d)", nb, (int)r);
+    }
+    n_binds += blocks;
+    static uint64_t bind_ns;   // time in vkQueueBindSparse: the driver may update the page tables in the call
+    int64_t calls = __atomic_add_fetch(&ncalls, 1, __ATOMIC_RELAXED);
+    bind_ns += dt;
+    if (calls <= 4 || !(calls & (calls - 1)))
+        rt_log("vk: sparse bind %lld: %d blocks in %d images as %d binds (%d single, longest %d; %lld blocks so far, "
+               "%lld slots live, %lld MiB, %lld written), %.1f ms in the call (%.1f so far); blocks bound %lld, "
+               "unbound %lld, stale %lld; page tables in the calls cpu +%lld/-%lld gpu +%lld/-%lld",
+               (long long)calls, blocks, ni, nb, run1, run_max, (long long)n_binds, (long long)n_slots,
+               (long long)(n_slots * 65536 >> 20), (long long)n_written, dt / 1e6, bind_ns / 1e6,
+               (long long)n_bind_blocks, (long long)n_unbind_blocks, (long long)n_stale, (long long)pt_cpu_took,
+               (long long)pt_cpu_gave, (long long)pt_gpu_took, (long long)pt_gpu_gave);
+    if (blocks >= 256) census_locked("after a bind of 256 blocks or more");
+    if (blocks >= 256) *log_bind = 1;
+    free(ib);
+    free(bb);
+    free(ob);
+    free(mb);
+}
+
 VkSparseOrder vk_sparse_order(uint64_t fence, int binds) {
     VkCtx *c = vk_ctx();
     int on_ = order_on();
@@ -1256,7 +1441,6 @@ VkSparseOrder vk_sparse_order(uint64_t fence, int binds) {
         if (vkCreateSemaphore(c->device, &si, NULL, &order_tl) != VK_SUCCESS) rt_fatal("vk: sparse order semaphore");
     }
     if (!binds) return (VkSparseOrder){order_tl, order_tl, bind_val, ++order_val};
-    static int64_t ncalls;
     int log_bind = 0;
     hang_report_once();
     if (__atomic_load_n(&ncalls, __ATOMIC_RELAXED) < 4) {
@@ -1265,9 +1449,10 @@ VkSparseOrder vk_sparse_order(uint64_t fence, int binds) {
         hang_mark(prev);
         log_bind = 1;
     }
+    int dfr_flush = dfr_check();   // MKW_SPARSE_UNBIND_DEFER: 0 not due, 1 maybe, 2 page tables short
     // Binds queued (read without sp_lock: one queued after this read is bound with RADV's own wait, under sp_lock).
     if (on_ && cpu_wait_mode() == 1 &&
-        (__atomic_load_n(&ndirty, __ATOMIC_RELAXED) || __atomic_load_n(&ntail_pending, __ATOMIC_RELAXED)))
+        (__atomic_load_n(&ndirty, __ATOMIC_RELAXED) || __atomic_load_n(&ntail_pending, __ATOMIC_RELAXED) || dfr_flush))
         cpu_wait(c, order_val);
     sp_take();
     if (fence) {
@@ -1276,96 +1461,20 @@ VkSparseOrder vk_sparse_order(uint64_t fence, int binds) {
         for (int i = 0; i < ndying_tails; i++) vk_completion_add(fence, tail_free, dying_tails[i]);
         ndying_tails = 0;
     }
-    if (ndirty || ntail_pending) {
-        int ni = 0, nb = 0, total = 0, no = 0, nm = 0, mtotal = 0;
-        for (SparseImg *s = images; s; s = s->next) {
-            total += s->ndl;
-            if (s->tail_pending) total += (int)(s->layers * s->tail_blocks), mtotal += (int)tail_count(s);
-        }
-        VkSparseImageMemoryBindInfo *ib = malloc(sizeof *ib * (size_t)(ndirty + ntail_pending));
-        VkSparseImageMemoryBind *bb = malloc(sizeof *bb * (size_t)(total ? total : 1));
-        VkSparseImageOpaqueMemoryBindInfo *ob = malloc(sizeof *ob * (size_t)(ntail_pending ? ntail_pending : 1));
-        VkSparseMemoryBind *mb = malloc(sizeof *mb * (size_t)(mtotal ? mtotal : 1));
-        if (!ib || !bb || !ob || !mb) rt_fatal("vk: out of memory (sparse binds)");
-        for (SparseImg *s = images; s; s = s->next) {
-            if (!s->tail_pending) continue;
-            tail_binds(s, &ib[ni], bb + nb, &ob[no], mb + nm);
-            s->bind_fence = fence;
-            nb += (int)ib[ni].bindCount, nm += (int)ob[no].bindCount;
-            if (ib[ni].bindCount) ni++;
-            if (ob[no].bindCount) no++;
-            s->tail_pending = 0;
-        }
-        ntail_pending = 0;
-        int blocks = 0, merge = merge_on(), run1 = 0, run_max = 0;
-        for (SparseImg *s = images; s; s = s->next) {
-            if (!s->ndl) continue;
-            if (merge) qsort(s->dl, (size_t)s->ndl, sizeof *s->dl, by_u32);
-            int nb0 = nb;
-            s->bind_fence = fence;   // submission `fence` waits for this bind (bind_sem, or order_tl)
-            for (int k = 0; k < s->ndl;) {
-                int run = merge ? run_len(s, k) : 1;
-                run1 += run == 1, run_max = run > run_max ? run : run_max;
-                if (s->bound[s->dl[k]]) n_bind_blocks += run;
-                else n_unbind_blocks += run;
-                bb[nb++] = make_bind(s, s->dl[k], (uint32_t)run);
-                for (int j = 0; j < run; j++) s->dirty[s->dl[k + j]] = 0;
-                k += run;
-            }
-            ib[ni++] = (VkSparseImageMemoryBindInfo){.image = s->img, .bindCount = (uint32_t)(nb - nb0), .pBinds = bb + nb0};
-            blocks += s->ndl;
-            s->ndl = 0;
-        }
-        ndirty = 0;
-        uint64_t wait = on_ ? order_val : fence - 1, sig = on_ ? ++order_val : 0;
-        if (!on_ && !bind_sem) {
-            VkSemaphoreCreateInfo si = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
-            if (vkCreateSemaphore(c->device, &si, NULL, &bind_sem) != VK_SUCCESS) rt_fatal("vk: sparse bind semaphore");
-        }
-        VkTimelineSemaphoreSubmitInfo tl = {.sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO,
-                                            .waitSemaphoreValueCount = wait ? 1u : 0u, .pWaitSemaphoreValues = &wait,
-                                            .signalSemaphoreValueCount = 1, .pSignalSemaphoreValues = &sig};
-        VkBindSparseInfo bi = {.sType = VK_STRUCTURE_TYPE_BIND_SPARSE_INFO, .pNext = &tl,
-                               .waitSemaphoreCount = wait ? 1u : 0u, .pWaitSemaphores = on_ ? &order_tl : &c->timeline,
-                               .imageOpaqueBindCount = (uint32_t)no, .pImageOpaqueBinds = ob,
-                               .imageBindCount = (uint32_t)ni, .pImageBinds = ib, .signalSemaphoreCount = 1,
-                               .pSignalSemaphores = on_ ? &order_tl : &bind_sem};
-        if (on_) bind_val = sig;
-        else binary_pending = 1;
-        if (on_ && cpu_wait_mode() == 2) cpu_wait(c, wait);
-        uint64_t t0 = plat_now_ns();
-        const char *prev = hang_mark_val("sparse: vkQueueBindSparse", sig);
-        PtUnits pt0 = pt_units();
-        VkResult r = vkQueueBindSparse(c->gfx_queue, 1, &bi, VK_NULL_HANDLE);
-        pt_note(pt0, pt_units());
-        hang_mark(prev);
-        if (r == VK_SUCCESS && on_) vk_sparse_order_submitted(sig);
-        uint64_t dt = plat_now_ns() - t0;
-        perf_ledger(PERF_LG_SPARSE, dt);
-        if (r != VK_SUCCESS || dt > 100000000ull)
-            rt_log("vk: sparse bind %d blocks in %d images took %.1f ms (VkResult=%d)", blocks, ni, dt / 1e6, (int)r);
-        if (r != VK_SUCCESS) {
-            if (r == VK_ERROR_DEVICE_LOST) vk_exec_recent_log();
-            rt_fatal("vk: vkQueueBindSparse of %d binds failed (%d)", nb, (int)r);
-        }
-        n_binds += blocks;
-        static uint64_t bind_ns;   // time in vkQueueBindSparse: the driver may update the page tables in the call
-        int64_t calls = __atomic_add_fetch(&ncalls, 1, __ATOMIC_RELAXED);
-        bind_ns += dt;
-        if (calls <= 4 || !(calls & (calls - 1)))
-            rt_log("vk: sparse bind %lld: %d blocks in %d images as %d binds (%d single, longest %d; %lld blocks so far, "
-                   "%lld slots live, %lld MiB, %lld written), %.1f ms in the call (%.1f so far); blocks bound %lld, "
-                   "unbound %lld, stale %lld; page tables in the calls cpu +%lld/-%lld gpu +%lld/-%lld",
-                   (long long)calls, blocks, ni, nb, run1, run_max, (long long)n_binds, (long long)n_slots,
-                   (long long)(n_slots * 65536 >> 20), (long long)n_written, dt / 1e6, bind_ns / 1e6,
-                   (long long)n_bind_blocks, (long long)n_unbind_blocks, (long long)n_stale, (long long)pt_cpu_took,
-                   (long long)pt_cpu_gave, (long long)pt_gpu_took, (long long)pt_gpu_gave);
-        if (blocks >= 256) census_locked("after a bind of 256 blocks or more");
-        if (blocks >= 256) log_bind = 1;
-        free(ib);
-        free(bb);
-        free(ob);
-        free(mb);
+    if (ndirty || ntail_pending) issue_binds(c, fence, on_, &log_bind);
+    // MKW_SPARSE_UNBIND_DEFER: the queued stale blocks, due, in a call of their own after the binds' (whose signal the
+    // CPU gave at its end, so this one's wait on it is met)
+    if (dfr_flush && dfr_live && sd_due(dfr_live, defer_cap(), __atomic_load_n(&gfx_counters.frames, __ATOMIC_RELAXED),
+                                        dfr_since, defer_every(), RT_KNOB_ON(defer_mode()), dfr_flush == 2)) {
+        uint32_t n = 0;
+        for (SparseImg *s = images; s; s = s->next) n += sd_drain(&s->dfr, dfr_flush_cb, s);
+        dfr_live = 0, dfr_calls++, dfr_blocks += n;
+        if (ndirty) issue_binds(c, fence, on_, &log_bind);
+        if (dfr_calls <= 4 || !(dfr_calls & (dfr_calls - 1)))
+            rt_log("vk: sparse: deferred unbind call %llu: %u stale blocks (%llu so far, %llu bound again before their "
+                   "unbind, largest queue %llu, %llu frames with page tables short) (MKW_SPARSE_UNBIND_DEFER)",
+                   (unsigned long long)dfr_calls, n, (unsigned long long)dfr_blocks, (unsigned long long)dfr_cancels,
+                   (unsigned long long)dfr_peak, (unsigned long long)dfr_pt_relief);
     }
     if (binds == 2) {   // the binds only: no submission follows to take a value
         sp_give();
@@ -1451,6 +1560,7 @@ void vk_sparse_shutdown(void) {
     binary_pending = 0;
     n_slots = n_failed = n_binds = n_images = n_blocks = n_over = n_written = n_tail_writes = n_host_blocks = 0;
     n_stale = n_stale_reqs = n_bind_blocks = n_unbind_blocks = stale_hit = 0;
+    dfr_live = dfr_since = dfr_calls = dfr_blocks = dfr_cancels = dfr_peak = dfr_pt_relief = 0;
     pt_cpu_took = pt_cpu_gave = pt_gpu_took = pt_gpu_gave = 0;
     memset(lanes, 0, sizeof lanes);
     lane_at = 0;

@@ -849,6 +849,8 @@ void vk_sync_start(void);                  // vk_init (fatal without a device) a
 uint64_t vk_sync_submit(const uint64_t *handles, int n);   // records with vk_exec_record, submits; returns the value
 uint64_t vk_sync_reserve(void);            // asynchronous replay: the value the next queued submission signals
 int vk_sync_fence_wait(uint64_t value, uint64_t timeout_ns);   // 1 when done; 0 on timeout or a value never submitted
+// The calling thread's last vk_sync_fence_wait of value split into replay, vkQueueSubmit2 and GPU time (1), 0 if none
+int vk_sync_last_wait_split(uint64_t value, uint64_t *replay_ns, uint64_t *subq_ns, uint64_t *gpu_ns);
 uint64_t vk_sync_fence_done(void);         // highest done value
 uint64_t vk_sync_fence_queued(void);       // newest value with a part on the GPU queue
 uint64_t vk_sync_fence_reserved(void);     // newest value handed out or submitted (>= any recording's fence)

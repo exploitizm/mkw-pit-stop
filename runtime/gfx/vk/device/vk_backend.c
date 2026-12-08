@@ -1461,6 +1461,7 @@ const GfxBackend gfx_vulkan_backend = {
     .fence_done = vk_sync_fence_done,
     .fence_queued = vk_sync_fence_queued,
     .fence_wait_issued = vk_sync_issued_wait,
+    .fence_wait_split = vk_sync_last_wait_split,
     .present = vk_be_present,
     .finish = vk_be_finish,
     .read_texels = vk_be_read_texels,
