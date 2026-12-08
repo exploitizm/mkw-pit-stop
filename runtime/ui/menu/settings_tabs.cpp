@@ -569,6 +569,12 @@ static void rows_controls(void) {
     opt_toggle("MKW_DSU", UI_MENU_DSU, UI_MENU_DSU_DESC);   // input/dsu.c, live
 #endif
     opt_slider("MKW_STICK_DEADZONE", UI_MENU_STICK_DEADZONE, 0, 40, UI_MENU_STICK_DEADZONE_DESC, 1, "%.0f %%");   // input.c
+#ifdef MKW_PS5_NATIVE
+    // the DualSense's adaptive triggers (platform/ps5_triggers.c); always and probe, the last values, stay in mkw.ini
+    opt_toggle("MKW_PS5_TRIGGERS", UI_MENU_PS5_TRIGGERS, UI_MENU_PS5_TRIGGERS_DESC);
+    opt_slider("MKW_PS5_TRIGGERS_STRENGTH", UI_MENU_PS5_TRIGGERS_STRENGTH, 0, 1, UI_MENU_PS5_TRIGGERS_STRENGTH_DESC, 0.05f,
+               "%.2f");
+#endif
 #ifndef MKW_PS5_NATIVE
     opt_toggle("MKW_KEYBOARD_MOUSE", UI_MENU_KEYBOARD_MOUSE, UI_MENU_KEYBOARD_MOUSE_DESC);   // input.c, live
     opt_slider("MKW_MOUSE_SENS", UI_MENU_MOUSE_SENS, 0, 10, UI_MENU_MOUSE_SENS_DESC, 0.1f, "%.1f");

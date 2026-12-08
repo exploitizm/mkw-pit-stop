@@ -92,6 +92,9 @@ cells from Controls.
   Pit Stop chimes, TV sound mirrored with the music in it; `MKW_PS5_PAD_SPEAKER`, at the next start) and its volume (`MKW_PS5_PAD_SPEAKER_VOL`
   0-1). The `probe` value of the two switches, a check of each pad at start, stays an `mkw.ini` setting
   ([ps5_haptics.c](../../runtime/platform/ps5_haptics.c), [ps5_pad_speaker.c](../../runtime/platform/ps5_pad_speaker.c)).
+- Rows only the PS5 build has (Controls, T-039): adaptive triggers (`MKW_PS5_TRIGGERS`, at the next start; `always`,
+  active in menus too, and `probe`, each effect played once at start, stay `mkw.ini` values) and trigger strength
+  (`MKW_PS5_TRIGGERS_STRENGTH` 0-1, live) ([ps5_triggers.c](../../runtime/platform/ps5_triggers.c)).
 
 ## Acceptance checks
 
