@@ -81,14 +81,14 @@ cells from Controls.
   session. The PS5 build keeps using `/app0/mkw.ini`.
   The settings worker coalesces writes. Window shutdown waits for it to finish before exiting.
 - On PS5, route desktop-only features through platform availability. The current PS5 window fixes the client
-  dimensions to its output mode, the native input path has no motion sensor polling, and the platform stubs for
+  dimensions to its output mode, motion comes from the DualSense through its own thread (`input/ps5_motion_pad.c`, T-040), and the platform stubs for
   opening a folder and copying to the clipboard return failure. Show controls and actions where their backends work.
 - Rows the PS5 build leaves out (20/11/2026, `settings_tabs.cpp` under `MKW_PS5_NATIVE`), each because it does nothing
   or the wrong thing on the console: fullscreen and window size (no window), graphics card (one device), presentation
   mode (VideoOut's own vsynced present), aspect (the TV's 16:9: the ultrawide modes and "fit the window" have nothing to
   fit), HDR (the swapchain is SDR, `ps5_window.c` `wsys_hdr`), Auto-set (it reads the card's dedicated memory and took
   the PS5's shared memory for a light card: Medium at 720p), VRR (VideoOut runs at the TV's fixed rate), speakers 5.1 and
-  background mute (AudioOut opens stereo, the title has no window to leave), keyboard button icons, motion, trigger
+  background mute (AudioOut opens stereo, the title has no window to leave), keyboard button icons, trigger
   rumble, Switch 2 and DSU controllers, mouse and keyboard rows, Discord, the update check and start screen, free cores
   (the game crashes) and the 1 ms timer (Windows'), memory mode (mirroring is a discrete card's, untested on shared
   memory), Vulkan validation (no layer in the title), and the freeze keys (keyboard).
@@ -101,6 +101,14 @@ cells from Controls.
 - Rows only the PS5 build has (Controls, T-039): adaptive triggers (`MKW_PS5_TRIGGERS`, at the next start; `always`,
   active in menus too, and `probe`, each effect played once at start, stay `mkw.ini` values) and trigger strength
   (`MKW_PS5_TRIGGERS_STRENGTH` 0-1, live) ([ps5_triggers.c](../../runtime/platform/ps5_triggers.c)).
+- Motion (Controls, T-040): motion controls (`MKW_MOTION`, on by default as on the desktop: the DualSense's gyro and
+  accelerometer feed the game's own six-axis sensor for players 1-4, so its tilt steering and motion tricks work), gyro
+  steering (`MKW_PS5_GYRO_STEER`, off by default: the pad's roll added to the left stick in races only, the stick taking
+  over as it moves; 45 degrees is full lock), its sensitivity (`MKW_PS5_GYRO_SENS` 0.25-2.5) and dead zone
+  (`MKW_PS5_GYRO_DEADZONE` 0-0.25), all live. Sensitivity scales gyro steering only: the game's own tilt steering gets
+  the sensor as it is, as on the console. `MKW_PS5_GYRO_STEER=probe` (an `mkw.ini` setting) logs every pad's raw and
+  converted reading twice a second, to check the axes on the console
+  ([ps5_motion.c](../../runtime/input/ps5_motion.c), [ps5_motion_pad.c](../../runtime/input/ps5_motion_pad.c)).
 
 ## Acceptance checks
 

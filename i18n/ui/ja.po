@@ -992,6 +992,32 @@ msgctxt "UI_MENU_PS5_PAD_SPEAKER_VOL_DESC"
 msgid "The controller speaker's volume."
 msgstr ""
 
+msgctxt "UI_MENU_PS5_GYRO_STEER"
+msgid "Gyro steering"
+msgstr "ジャイロ操作"
+
+msgctxt "UI_MENU_PS5_GYRO_STEER_DESC"
+msgid ""
+"Steer by turning the controller like a wheel, in races only. The left stick takes over as you "
+"move it. Works without the game's own motion controls."
+msgstr "コントローラーをハンドルのように回して操作します(レース中のみ)。左スティックを動かすとそちらが優先されます。ゲーム本体のモーション操作なしでも使えます。"
+
+msgctxt "UI_MENU_PS5_GYRO_SENS"
+msgid "Gyro sensitivity"
+msgstr "ジャイロ感度"
+
+msgctxt "UI_MENU_PS5_GYRO_SENS_DESC"
+msgid "How far to turn the controller for full steering: at 1, a 45 degree turn; higher needs less."
+msgstr "最大まで曲がるのに必要な回転量:1で45度、値が大きいほど少ない回転で済みます。"
+
+msgctxt "UI_MENU_PS5_GYRO_DEADZONE"
+msgid "Gyro dead zone"
+msgstr "ジャイロのデッドゾーン"
+
+msgctxt "UI_MENU_PS5_GYRO_DEADZONE_DESC"
+msgid "How far to turn the controller before the kart steers, so holding it level drives straight."
+msgstr "カートが曲がり始めるまでの回転量。水平に持てばまっすぐ走ります。"
+
 msgctxt "UI_MENU_KEYBOARD_PLAYER"
 msgid "Keyboard player"
 msgstr ""

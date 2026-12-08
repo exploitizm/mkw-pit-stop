@@ -121,6 +121,10 @@ static const CfgRow rows[] = {
     S("PS5_HAPTICS_AUDIO", "input", "0", "0..1", LIVE),
     S("PS5_PAD_SPEAKER", "audio", "0", "0|1|tv|probe", RESTART),
     S("PS5_PAD_SPEAKER_VOL", "audio", "0.5", "0..1", LIVE),
+    // the DualSense's tilt as the left stick in races (input/ps5_motion_pad.c); the game's own tilt steering is MKW_MOTION
+    S("PS5_GYRO_STEER", "input", "0", "0|1|probe", LIVE),
+    S("PS5_GYRO_SENS", "input", "1", "0.25..2.5", LIVE),
+    S("PS5_GYRO_DEADZONE", "input", "0.05", "0..0.25", LIVE),
     S("PAD_LAYOUT", "input", "auto", "auto|nintendo|xbox", LIVE),
     S("PAD_P2", "input", "0", "0|1", LIVE),
     S("BUTTON_ICONS", "input", "auto", "auto|nintendo|xbox|playstation|keyboard", LIVE),

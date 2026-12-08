@@ -1062,6 +1062,35 @@ msgctxt "UI_MENU_PS5_PAD_SPEAKER_VOL_DESC"
 msgid "The controller speaker's volume."
 msgstr ""
 
+msgctxt "UI_MENU_PS5_GYRO_STEER"
+msgid "Gyro steering"
+msgstr "Direcció giroscòpica"
+
+msgctxt "UI_MENU_PS5_GYRO_STEER_DESC"
+msgid ""
+"Steer by turning the controller like a wheel, in races only. The left stick takes over as you "
+"move it. Works without the game's own motion controls."
+msgstr ""
+"Gira el comandament com un volant per dirigir, només a les curses. El joystick esquerre pren el "
+"control quan el mous. Funciona sense els controls de moviment del joc."
+
+msgctxt "UI_MENU_PS5_GYRO_SENS"
+msgid "Gyro sensitivity"
+msgstr "Sensibilitat del giroscopi"
+
+msgctxt "UI_MENU_PS5_GYRO_SENS_DESC"
+msgid "How far to turn the controller for full steering: at 1, a 45 degree turn; higher needs less."
+msgstr "Quant cal girar el comandament per girar al màxim: a 1, 45 graus; més alt en cal menys."
+
+msgctxt "UI_MENU_PS5_GYRO_DEADZONE"
+msgid "Gyro dead zone"
+msgstr "Zona morta del giroscopi"
+
+msgctxt "UI_MENU_PS5_GYRO_DEADZONE_DESC"
+msgid "How far to turn the controller before the kart steers, so holding it level drives straight."
+msgstr ""
+"Quant cal girar el comandament abans que el kart giri, perquè vagi recte en aguantar-lo pla."
+
 msgctxt "UI_MENU_KEYBOARD_PLAYER"
 msgid "Keyboard player"
 msgstr ""
