@@ -4,7 +4,7 @@ Boot: the program entry point, the game code tables, module loading, patches and
 
 | File | What it is |
 |---|---|
-| `main.c`, `boot.c` | Program entry (`MKW_ALLOW_PTRACE=1` lets gdb attach; before it, the first constructor tells a CPU without AVX2 so in a box) and boot sequence; `--boot` stops at MKW's first NVN call (1.0.0 `main+0xcf3a5c`, 1.8.0 `main+0xdd07c8`) |
+| `main.c`, `boot.c` | Program entry (`MKW_ALLOW_PTRACE=1` lets gdb attach; before it, the first constructor tells a CPU without AVX2 so in a box) and boot sequence (a restore staged by Pit Stop's Save Backups is applied first, `core/base/save_backup.h`); `--boot` stops at MKW's first NVN call (1.0.0 `main+0xcf3a5c`, 1.8.0 `main+0xdd07c8`) |
 | `gamelib.c`, `gamelib.h` | Game code tables (modules, functions, ExeFS hashes, patches): linked into `build/mkw`, or loaded from `mkwgame.so`/`mkwgame.dll` in the selected installation folder in the player's build (`build.py --dist`), with its header id |
 | `loader.c` | Loads the modules at their addresses, relocations, import binding, constructor flag (with Switch 2's `PACIBSP`); `--probe-loader` compares against MKW 1.0.0's numbers (another version's are printed only) |
 | `game.c` | MKW's own: the game clock (`frame_step_*`, counts presents; totk-pc-recomp takes it from `frame_rate.c` and its patches); the world clock of A/B runs (`MKW_AB`) counts from the `MKW_SEQ_UNTIL` event; the frame rate setting (`MKW_FPS` auto/game/60/30/20/15: the game's present interval, through its frame object's vtable slot) the dynamic frame rate hack (`MKW_DYN_FPS`, Hacks tab: 1-3 steps a frame from how far the presents ran behind the game clock, the pacer held to one period) and the `game: speed` line every 5 s |

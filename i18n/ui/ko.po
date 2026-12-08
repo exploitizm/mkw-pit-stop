@@ -3824,6 +3824,137 @@ msgid ""
 "Stop > Trophies lists them."
 msgstr "레이스, 컵, 랠리로 트로피를 획득하세요. 획득할 때마다 알림이 표시됩니다. Pit Stop > 트로피에서 목록을 볼 수 있습니다."
 
+msgctxt "UI_PIT_SAVES"
+msgid "Save Backups"
+msgstr "세이브 백업"
+
+msgctxt "UI_PIT_SAVES_DESC"
+msgid ""
+"Back up this player's save, or bring an earlier backup back at the next start. Backups are zips "
+"in the game folder's backups/, the same the start screen's Tools page makes."
+msgstr ""
+"이 플레이어의 세이브를 백업하거나, 다음 시작 때 이전 백업을 되돌립니다. 백업은 게임 폴더 backups/의 zip이며, 시작 화면의 도구 페이지가 만드는 것과 같습니다."
+
+#. %d: how many backups, %s: their total size
+msgctxt "UI_PIT_SAVES_SUMMARY"
+msgid "%d backups, %s"
+msgstr "백업 %d개, %s"
+
+#. %s: what happened, in English ("ok <backup>" or "failed <backup>: <reason>")
+msgctxt "UI_PIT_SAVES_LAST"
+msgid "Last restore: %s"
+msgstr "마지막 복원: %s"
+
+#. %s: the backup's file name
+msgctxt "UI_PIT_SAVES_PENDING"
+msgid "Pending restore on next boot: %s"
+msgstr "다음 시작 때 복원: %s"
+
+msgctxt "UI_PIT_SAVES_CANCEL"
+msgid "Cancel Staged Restore"
+msgstr "예약된 복원 취소"
+
+msgctxt "UI_PIT_SAVES_CANCEL_DESC"
+msgid "Keeps the current save: nothing is restored at the next start."
+msgstr "현재 세이브를 유지합니다. 다음 시작 때 아무것도 복원하지 않습니다."
+
+msgctxt "UI_PIT_SAVES_CANCELLED"
+msgid "Staged restore cancelled"
+msgstr "예약된 복원을 취소했습니다"
+
+msgctxt "UI_PIT_SAVES_CREATE"
+msgid "Create Backup Now"
+msgstr "지금 백업 만들기"
+
+#. %s: the player's name
+msgctxt "UI_PIT_SAVES_CREATE_DESC"
+msgid ""
+"Copies %s's save into a new zip in backups/. The game keeps running; a save being written is "
+"waited for."
+msgstr "%s의 세이브를 backups/의 새 zip으로 복사합니다. 게임은 계속 진행되며, 쓰는 중인 세이브는 끝날 때까지 기다립니다."
+
+msgctxt "UI_PIT_SAVES_WORKING"
+msgid "Working..."
+msgstr "처리 중..."
+
+#. %s: the backup's file name, %s: its size
+msgctxt "UI_PIT_SAVES_DONE"
+msgid "Backup saved: %s (%s)"
+msgstr "백업 저장됨: %s (%s)"
+
+msgctxt "UI_PIT_SAVES_BUSY"
+msgid "Save in progress - try again in a moment"
+msgstr "저장 중입니다. 잠시 후 다시 시도하세요"
+
+#. %s: the reason, in English
+msgctxt "UI_PIT_SAVES_FAILED"
+msgid "Failed: %s"
+msgstr "실패: %s"
+
+msgctxt "UI_PIT_SAVES_LIST"
+msgid "Backups, newest first"
+msgstr "백업 (최신순)"
+
+msgctxt "UI_PIT_SAVES_EMPTY"
+msgid "No backups yet"
+msgstr "아직 백업이 없습니다"
+
+#. %d: how many
+msgctxt "UI_PIT_SAVES_MORE"
+msgid "%d older backups not shown"
+msgstr "이전 백업 %d개는 표시하지 않음"
+
+#. %u: files in the backup, %s: the zip's size
+msgctxt "UI_PIT_SAVES_FILES"
+msgid "%u files, %s"
+msgstr "파일 %u개, %s"
+
+msgctxt "UI_PIT_SAVES_DAMAGED"
+msgid "Damaged or unreadable"
+msgstr "손상되었거나 읽을 수 없음"
+
+msgctxt "UI_PIT_SAVES_AUTO"
+msgid "Made before a restore"
+msgstr "복원 전에 만든 백업"
+
+msgctxt "UI_PIT_SAVES_STAGED_HERE"
+msgid "Staged: restored at the next start"
+msgstr "예약됨: 다음 시작 때 복원"
+
+msgctxt "UI_PIT_SAVES_RESTORE"
+msgid "Restore on Next Boot"
+msgstr "다음 시작 때 복원"
+
+msgctxt "UI_PIT_SAVES_RESTORE_DESC"
+msgid "Current save will be backed up automatically first. Restart game after staging to apply."
+msgstr "현재 세이브는 먼저 자동으로 백업됩니다. 예약한 뒤 게임을 다시 시작하면 적용됩니다."
+
+#. %s: the backup's file name
+msgctxt "UI_PIT_SAVES_RESTORE_ASK"
+msgid "Restore %s at the next start?"
+msgstr "다음 시작 때 %s을(를) 복원할까요?"
+
+msgctxt "UI_PIT_SAVES_STAGED"
+msgid "Restore staged - restart game to apply"
+msgstr "복원이 예약되었습니다. 게임을 다시 시작하면 적용됩니다"
+
+msgctxt "UI_PIT_SAVES_DELETE"
+msgid "Delete Backup"
+msgstr "백업 삭제"
+
+msgctxt "UI_PIT_SAVES_DELETE_DESC"
+msgid "Removes this zip from backups/ for good."
+msgstr "이 zip을 backups/에서 영구히 삭제합니다."
+
+#. %s: the backup's file name
+msgctxt "UI_PIT_SAVES_DELETE_ASK"
+msgid "Delete %s?"
+msgstr "%s을(를) 삭제할까요?"
+
+msgctxt "UI_PIT_SAVES_DELETED"
+msgid "Backup deleted"
+msgstr "백업을 삭제했습니다"
+
 msgctxt "UI_BOOT_TITLE"
 msgid "Starting up"
 msgstr ""

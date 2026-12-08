@@ -134,6 +134,35 @@ cells from Controls.
   ([runtime/trophies](../../runtime/trophies/README.md), [mkw_trophies.c](../../runtime/core/boot/mkw_trophies.c),
   [pit_trophies.cpp](../../runtime/ui/menu/pit_trophies.cpp)).
 
+## Save Backups
+
+All settings → **Save Backups** (T-043, PS5 and desktop, offline) backs up the playing player's save and brings one
+back, with no FTP or PC ([pit_saves.cpp](../../runtime/ui/menu/pit_saves.cpp), archive work in
+[save_backup.c](../../runtime/core/base/save_backup.c)).
+
+- The header line counts the backups in `<game>/backups` and their size. A staged restore shows as
+  `Pending restore on next boot: <name>` with **Cancel Staged Restore**; the result of the last one (`ok <name>` or
+  `failed <name>: <why>`, from `backups/.last-restore`) shows until the next staging.
+- **Create Backup Now** writes `<player>-YYYYMMDD-HHMMSS.zip` (`-1`, `-2`... when the name is taken) on a worker
+  thread: stored entries with CRC-32 into `<name>.zip.part`, read back whole, then renamed. A save being written
+  (`fs_save_busy`, or any change counted by `fs_save_changes` while the copy ran) is waited for up to 5 s, then the
+  toast says `Save in progress - try again in a moment`; no half backup is ever left. The folder's `players/`,
+  `instance.lock`, `temp/` and `save-tx/work/` are left out.
+- The list (newest first) shows each zip's date, file count and size; `pre-restore-*` snapshots are marked. A
+  backup's screen offers **Restore on Next Boot** and **Delete Backup**, each behind a confirmation; a staged backup
+  cannot be deleted until its restore is cancelled.
+- Staging checks the whole archive first (every entry inflated and its CRC-32 compared; `..`, absolute, `\`, drive
+  and `:` names, links, encryption, zip64, other methods and case-insensitive duplicates refused) and writes
+  `backups/.pending-restore`. Nothing in the player's folder changes while the game runs: it keeps its save in
+  memory and would write it back.
+- The next start applies it in `rt_boot` before anything mounts the save: the archive is checked again, the current
+  save becomes `pre-restore-YYYYMMDD-HHMMSS.zip` (the restore is undone by restoring that), the archive is unpacked
+  into `<profile>.restoring/` and every file read back against its CRC-32, then the folder's entries move to
+  `<profile>.old/`, a marker is written, and the new ones move in. Any failure before the marker leaves the save as
+  it was; a start that stops after it finishes the moves at the next start. `.pending-restore` is cleared either way.
+- Zips from the start screen's Tools page (`tools/prepare/saves.py`, deflated) list and restore here, and these open
+  in any archiver.
+
 ## Acceptance checks
 
 - On a game-free input test, cover opening with each chord button first, holding a button through a screen change,

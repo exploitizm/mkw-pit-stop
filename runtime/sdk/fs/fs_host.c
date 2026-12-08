@@ -100,12 +100,15 @@ static char *join(const char *dir, const char *name) {
 // (TotK writes a slot's files back to back and then commits; between the files nothing is open for a moment).
 static volatile int32_t save_writers, save_dirty;
 static volatile int64_t save_changed_ns;
+static volatile int32_t save_changes;   // every change, for a copy of the save folder made meanwhile (save_backup.h)
 static void save_wait_commit(void);
 static void save_touched(void) {
     save_wait_commit();   // every change to save data comes here first: none lands in a commit's snapshot
+    plat_inc32(&save_changes);
     plat_xchg64(&save_changed_ns, (int64_t)plat_now_ns());
     plat_xchg32(&save_dirty, 1);
 }
+uint32_t fs_save_changes(void) { return (uint32_t)plat_cas32(&save_changes, 0, 0); }
 int fs_save_busy(void) {
     if (plat_cas32(&save_writers, 0, 0) > 0) return 1;
     return plat_cas32(&save_dirty, 0, 0) &&
