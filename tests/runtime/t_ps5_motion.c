@@ -308,8 +308,10 @@ uint64_t kern_now_ns(void) { return s_now; }
 int input_motion_enabled(void) { return s_motion_on; }
 MotionFusion *motion_player(int p) { return &fusion[p]; }
 void motion_restart(MotionFusion *m) { m->restarts++; }
+static uint64_t s_fed_at[8][2];   // the last two times each player's fusion was fed
 void motion_feed(MotionFusion *m, const double a[3], const double g[3], uint64_t now) {
-    (void)now;
+    int p = (int)(m - fusion);
+    s_fed_at[p][0] = s_fed_at[p][1], s_fed_at[p][1] = now;
     m->fed++;
     memcpy(m->acc, a, sizeof m->acc), memcpy(m->gyro, g, sizeof m->gyro);
 }
@@ -317,17 +319,29 @@ int sceUserServiceGetInitialUser(int32_t *u) { *u = 100; return 0; }
 int sceUserServiceGetLoginUserIdList(int32_t l[4]) { memcpy(l, s_list, sizeof s_list); return 0; }
 int scePadGetHandle(int32_t u, int32_t t, int32_t i) { (void)t, (void)i; return u >= 0 && u < 1000 && s_handle_ok[u] ? s_handle_base + u : -1; }
 int scePadSetMotionSensorState(int32_t h, bool on) { s_enabled[h - s_handle_base] += on; return 0; }
-int scePadReadState(int32_t h, void *data) {
+// scePadRead: s_batch reports per call, 4 ms apart by their timestamps, the newest at s_now. No scePadReadState stub:
+// the thread must not read the pad itself (it took the game's reports, T-046), and a call would not link.
+static int s_batch = 1, s_reads;
+static uint8_t s_last[64 * PS5_PAD_DATA_SIZE];   // what the last scePadRead wrote, to check the tap passes it through
+int scePadRead(int32_t h, void *data, int32_t count) {
     int u = h - s_handle_base;
+    s_reads++;
     if (u < 0 || u >= 1000 || s_read_fail[u]) return -1;
-    uint8_t *d = data;
-    memset(d, 0, PS5_PAD_DATA_SIZE);
-    uint32_t b = s_intercepted[u] ? PS5_PAD_DATA_INTERCEPTED : 0;
-    memcpy(d + PS5_PAD_DATA_BUTTONS, &b, 4);
-    memcpy(d + PS5_PAD_DATA_ACC, s_acc[u], 12);
-    memcpy(d + PS5_PAD_DATA_GYRO, s_gyro[u], 12);
-    d[PS5_PAD_DATA_CONNECTED] = !s_disconnected[u];
-    return 0;
+    int n = s_batch < count ? s_batch : count;
+    for (int i = 0; i < n; i++) {
+        uint8_t *d = (uint8_t *)data + i * PS5_PAD_DATA_SIZE;
+        memset(d, 0, PS5_PAD_DATA_SIZE);
+        uint32_t b = s_intercepted[u] ? PS5_PAD_DATA_INTERCEPTED : 0x10u * (uint32_t)i;
+        uint64_t ts = s_now / 1000 - 4000u * (uint64_t)(n - 1 - i);
+        memcpy(d + PS5_PAD_DATA_BUTTONS, &b, 4);
+        d[4] = (uint8_t)(100 + i);   // left stick x: the game's part of the report
+        memcpy(d + PS5_PAD_DATA_ACC, s_acc[u], 12);
+        memcpy(d + PS5_PAD_DATA_GYRO, s_gyro[u], 12);
+        d[PS5_PAD_DATA_CONNECTED] = !s_disconnected[u];
+        memcpy(d + PS5_PAD_DATA_TIMESTAMP, &ts, 8);
+    }
+    memcpy(s_last, data, (size_t)n * PS5_PAD_DATA_SIZE);
+    return n;
 }
 typedef void (*PlatThreadFn)(void *);
 static PlatThreadFn s_spawned;
@@ -336,15 +350,34 @@ void plat_wait_ns(uint64_t ns) { (void)ns; }
 #define PLATFORM_H_STUBBED
 #include "ps5_motion_pad.c"
 
-// One tick of the thread's loop (its body without the wait), 4 ms later.
+// The template's pad poll: scePadRead through the tap for each signed-in user's pad; the game must get exactly what
+// scePadRead gave.
+static void game_poll(void) {
+    static uint8_t buf[64 * PS5_PAD_DATA_SIZE];
+    for (int i = 0; i < 4; i++) {
+        int u = s_list[i];
+        if (u < 0 || !s_handle_ok[u]) continue;
+        memset(buf, 0xee, sizeof buf);
+        int before = s_reads, n = ps5_pad_read_tap(s_handle_base + u, buf, 64);
+        CHECK(s_reads == before + 1, "the tap read the pad %d times", s_reads - before);
+        if (s_read_fail[u]) CHECK(n == -1, "failed read returned %d", n);
+        else CHECK(n == s_batch && !memcmp(buf, s_last, (size_t)n * PS5_PAD_DATA_SIZE), "the game's reports changed");
+    }
+}
+// One tick of the thread's loop (its body without the wait), 4 ms later, after the game's poll.
 static PadSlots slots;
 static uint64_t scanned;
 static void tick(void) {
     s_now += 4000000;
+    game_poll();
     if (!scanned || s_now - scanned >= SCAN_NS) knobs(), scan(&slots, s_now), scanned = s_now;
     const int m = atomic_load(&mode), feed = input_motion_enabled();
-    if (!feed && !m) return;
-    for (int p = 0; p < PAD_SLOTS; p++) pad_read(p, s_now, m, feed);
+    atomic_store(&tap_wanted, feed || m);
+    if (!feed && !m) {
+        for (int p = 0; p < PAD_SLOTS; p++) mpads[p].tap = NULL;
+        return;
+    }
+    for (int p = 0; p < PAD_SLOTS; p++) pad_drain(p, s_now, m, feed);
 }
 static void pad_at(int u, double roll_deg, const float gyro[3]) {
     double r = roll_deg * DEG, sw[3] = {sin(r), 0, -cos(r)};
@@ -439,6 +472,31 @@ int main(void) {
     s_now += 200000000;
     CHECK(ps5_motion_steer(0, s_now) == 0, "stale steering");
     CHECK(ps5_motion_steer(-1, s_now) == 0 && ps5_motion_steer(4, s_now) == 0, "player out of range");
+    // the game polls every 16 ms and gets 4 reports each time: every one feeds the fusion, 4 ms apart, in order
+    s_cfg[0] = "0", s_cfg_ver++, s_motion_on = 1;
+    for (int i = 0; i < 300; i++) tick();
+    s_batch = 4;
+    fed = fusion[0].fed;
+    for (int i = 0; i < 50; i++) s_now += 12000000, tick();
+    CHECK(fusion[0].fed - fed == 200, "4 reports a poll: fed %d of 200", fusion[0].fed - fed);
+    CHECK(s_fed_at[0][1] - s_fed_at[0][0] == 4000000, "reports not 4 ms apart: %llu ns",
+          (unsigned long long)(s_fed_at[0][1] - s_fed_at[0][0]));
+    // the thread stalls for 100 polls: the ring keeps 64 reports and drops the rest, nothing overruns
+    for (int i = 0; i < 100; i++) s_now += 16000000, game_poll();
+    Tap *t0 = tap_find(mpads[0].handle);
+    CHECK(t0 && atomic_load(&t0->head) - atomic_load(&t0->tail) == TAP_RING, "full ring holds %u",
+          t0 ? atomic_load(&t0->head) - atomic_load(&t0->tail) : 0);
+    fed = fusion[0].fed;
+    tick();
+    CHECK(fusion[0].fed - fed == TAP_RING + 4 - 4 || fusion[0].fed - fed == TAP_RING, "after the stall fed %d",
+          fusion[0].fed - fed);
+    s_batch = 1;
+    // nothing wants the sensor: the tap only reads, the rings stay as they are
+    s_motion_on = 0;
+    tick();
+    uint32_t head0 = atomic_load(&t0->head);
+    for (int i = 0; i < 20; i++) tick();
+    CHECK(atomic_load(&t0->head) == head0, "the tap copied reports nobody wanted");
     // probe: no steering value, still fed
     s_cfg[0] = "probe", s_cfg_ver++, s_motion_on = 1;
     for (int i = 0; i < 300; i++) tick();
