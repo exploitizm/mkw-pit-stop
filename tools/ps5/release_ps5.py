@@ -399,6 +399,9 @@ def build_console_builder_placeholder(bundle: Path, out_title: Path, version: st
     for name in ("param.json", "icon0.png"):
         if (bundle / "sce_sys" / name).is_file():
             shutil.copy2(bundle / "sce_sys" / name, out_title / "sce_sys" / name)
+    # placeholder.py builds the title the developer way, which copies build/seq_nodes*.tsv (game tables) into it
+    for table in out_title.glob("seq_nodes*.tsv"):
+        table.unlink()
     for name in ("mkw.sym", "pitstop-game.id", *(t.name for t in out_title.glob("seq_nodes*.tsv"))):
         if (out_title / name).exists():
             sys.exit(f"release_ps5: the placeholder has {name}")
