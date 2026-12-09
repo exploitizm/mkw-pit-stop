@@ -56,7 +56,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-for _p in (HERE, ROOT / "tools/build", ROOT / "recomp"):
+for _p in (HERE, ROOT / "tools/build", ROOT / "tools/prepare", ROOT / "recomp"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
@@ -154,7 +154,7 @@ def check_dump(path: Path, game_version: str) -> str:
     prepare_ps5.py runs: a folder holding several versions builds the newest, so it must be the one asked for)."""
     if not path.exists():
         return f"{game_version}: no dump at {path}"
-    from machine import Failed  # noqa: PLC0415  (tools/build; heavy, only for this check)
+    from machine import Failed  # noqa: PLC0415  (tools/prepare; heavy, only for this check)
     from ps5_prepare_common import check  # noqa: PLC0415
 
     try:
