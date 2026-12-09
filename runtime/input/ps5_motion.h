@@ -78,3 +78,6 @@ void ps5_motion_start(void);
 // Player p's (0-3) gyro steering as a left-stick x value: 0 unless MKW_PS5_GYRO_STEER=1 and the pad gave a reading in
 // the last 100 ms. Two atomic loads: for the thread that polls the game's input.
 int32_t ps5_motion_steer(int player, uint64_t now_ns);
+// scePadRead for PS5_VulkanTemplate's pad poll (its platform.c is compiled with -DscePadRead=ps5_pad_read_tap): the
+// reports go to the game unchanged, and their motion to this thread. The input thread only.
+int ps5_pad_read_tap(int32_t handle, void *data, int32_t count);

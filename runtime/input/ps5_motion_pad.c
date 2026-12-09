@@ -1,13 +1,19 @@
-// The DualSense's six-axis sensor on the PS5 for players 1-4: a thread of its own reads each pad's newest state every
-// 4 ms (scePadReadState, as the desktop's motion thread reads SDL's newest sample at 250 Hz), converts and calibrates it
-// (ps5_motion.c) and feeds that player's motion_player() (motion_fusion.c), so the game's own six-axis sensor and its
-// tilt steering work; with MKW_PS5_GYRO_STEER=1 it also keeps each player's tilt as a left-stick value that input.c
-// adds in races (ps5_motion_steer). Nothing here runs on the game thread: input.c reads one atomic per player.
+// The DualSense's six-axis sensor on the PS5 for players 1-4: a thread of its own takes every report the pad sends
+// (about 200 a second), converts and calibrates it (ps5_motion.c) and feeds that player's motion_player()
+// (motion_fusion.c), so the game's own six-axis sensor and its tilt steering work; with MKW_PS5_GYRO_STEER=1 it also
+// keeps each player's tilt as a left-stick value that input.c adds in races (ps5_motion_steer). input.c reads one
+// atomic per player.
 //
-// Why a thread and scePadReadState rather than the samples PS5_VulkanTemplate's pad_poll already reads: the template
-// keeps buttons and sticks of each sample and drops the rest (its platform.c, pinned), and pad_poll runs on the thread
-// that polls the game's input, which motion work should stay off (AGENTS.md). scePadReadState reads the newest state
-// without taking samples from scePadRead's queue.
+// The reports are the ones PS5_VulkanTemplate's pad_poll already reads with scePadRead for the game's input: the
+// template (its platform.c, pinned) keeps buttons and sticks and drops the rest, so tools/ps5/build_game.py compiles it
+// with -DscePadRead=ps5_pad_read_tap, and the tap below calls scePadRead, returns its samples untouched and copies each
+// one's timestamp, acceleration and gyro into a per-pad ring (a 40-byte copy per report, only while motion is wanted).
+// This thread drains the rings every 4 ms; the calibration, the fusion and the steering stay off the input thread.
+// Not scePadReadState (until T-046): on the PS5 it takes the reports out of scePadRead's queue too. Polled every 4 ms
+// it left the game ~22 of ~200 reports a second, 62 % of frames with no new one, and the input the game read 16 ms old
+// at the median and 115 ms at p95 instead of 2.5 and 10 ms (console A/B in one run, 09/12/2026).
+// The cost: gyro steering is one game poll later than a direct read could be (the reports reach the ring when the game
+// polls, and the game reads the steering in the same poll), about one frame; the buttons and sticks lose nothing.
 //
 // Players: the template's (signed-in user -> player) rule, followed on the same login list as ps5_haptics.c does
 // (ps5_pad_dsp.h), each pad by scePadGetHandle(user, 0, 0), the handle the template opened. A pad that disconnects, or
@@ -35,7 +41,7 @@ extern uint64_t kern_now_ns(void);
 int sceUserServiceGetInitialUser(int32_t *user_id);
 int sceUserServiceGetLoginUserIdList(int32_t list[PAD_SLOTS]);
 int scePadGetHandle(int32_t user_id, int32_t port_type, int32_t index);
-int scePadReadState(int32_t handle, void *data);
+int scePadRead(int32_t handle, void *data, int32_t count);
 int scePadSetMotionSensorState(int32_t handle, bool enable);
 
 #define TICK_NS 4000000ull
@@ -55,7 +61,26 @@ typedef struct {
     uint32_t n_reads, n_unit, n_same, n_newts, n_broken;
     uint8_t prev_imu[24];
     uint64_t prev_ts;
+    uint64_t last_ts;   // the report timestamp of the last good sample, us: dt between reports
+    struct Tap *tap;    // the ring of this handle, once the tap has seen it
+    uint32_t fails;     // the tap's failed reads of it, as last seen
 } MotionPad;
+
+// The tap's rings, one per pad handle the template reads (at most 4 players, so 8 slots outlast several reopened
+// pads; the slot written least recently is reused). One writer, the template's pad_poll (input.c calls it under its
+// lock), and one reader, this thread: head is the writer's, tail the reader's. A full ring drops the new reports
+// (the reader is 256 ms behind; its calibration takes the gap as a pause).
+#define TAP_SLOTS 8
+#define TAP_RING 64
+typedef struct { uint64_t ts; float acc[3], gyro[3]; uint32_t buttons, connected; } TapSample;
+typedef struct Tap {
+    _Atomic int32_t handle1;           // handle + 1; 0 free
+    _Atomic uint32_t head, tail, fails;
+    uint64_t used_ns;                  // writer only
+    TapSample ring[TAP_RING];
+} Tap;
+static Tap taps[TAP_SLOTS];
+static _Atomic int tap_wanted;         // this thread wants the reports (MKW_MOTION or gyro steering on)
 
 static MotionPad mpads[PAD_SLOTS];
 static _Atomic int32_t steer[PAD_SLOTS];
@@ -83,12 +108,57 @@ static void knobs(void) {
     atomic_store(&mode, m);
 }
 
+// The writer's ring for handle, claiming a free slot or the least recently written one. Input thread only.
+static Tap *tap_claim(int32_t handle, uint64_t now) {
+    Tap *lru = &taps[0];
+    for (int i = 0; i < TAP_SLOTS; i++) {
+        int32_t h1 = atomic_load_explicit(&taps[i].handle1, memory_order_relaxed);
+        if (h1 == handle + 1) return &taps[i];
+        if (!h1) { lru = &taps[i]; break; }
+        if (taps[i].used_ns < lru->used_ns) lru = &taps[i];
+    }
+    lru->used_ns = now;
+    atomic_store_explicit(&lru->handle1, handle + 1, memory_order_release);   // the reader skips what it held before
+    return lru;
+}
+
+int ps5_pad_read_tap(int32_t handle, void *data, int32_t count) {
+    int n = scePadRead(handle, data, count);
+    if (handle < 0 || !atomic_load_explicit(&tap_wanted, memory_order_relaxed)) return n;
+    uint64_t now = kern_now_ns();
+    Tap *t = tap_claim(handle, now);
+    t->used_ns = now;
+    if (n < 0) {
+        atomic_fetch_add_explicit(&t->fails, 1, memory_order_release);
+        return n;
+    }
+    uint32_t h = atomic_load_explicit(&t->head, memory_order_relaxed);
+    uint32_t tl = atomic_load_explicit(&t->tail, memory_order_acquire);
+    const uint8_t *d = data;
+    for (int i = 0; i < n && h - tl < TAP_RING; i++, h++, d += PS5_PAD_DATA_SIZE) {
+        TapSample *s = &t->ring[h % TAP_RING];
+        memcpy(&s->ts, d + PS5_PAD_DATA_TIMESTAMP, sizeof s->ts);
+        memcpy(s->acc, d + PS5_PAD_DATA_ACC, sizeof s->acc);
+        memcpy(s->gyro, d + PS5_PAD_DATA_GYRO, sizeof s->gyro);
+        memcpy(&s->buttons, d + PS5_PAD_DATA_BUTTONS, sizeof s->buttons);
+        s->connected = d[PS5_PAD_DATA_CONNECTED];
+    }
+    atomic_store_explicit(&t->head, h, memory_order_release);
+    return n;
+}
+
+static Tap *tap_find(int32_t handle) {
+    for (int i = 0; i < TAP_SLOTS; i++)
+        if (atomic_load_explicit(&taps[i].handle1, memory_order_acquire) == handle + 1) return &taps[i];
+    return NULL;
+}
+
 static void pad_drop(int p, const char *why) {
     MotionPad *mp = &mpads[p];
     if (mp->live) rt_log("input: DualSense motion of player %d stopped (%s)", p + 1, why);
     mp->live = 0;
     ps5_motion_cal_reset(&mp->cal);
-    mp->last_ns = 0;
+    mp->last_ns = mp->last_ts = 0;
     atomic_store(&steer[p], 0);
 }
 
@@ -109,6 +179,7 @@ static void scan(PadSlots *slots, uint64_t now) {
             pad_drop(p, "pad changed");
             mp->handle = h < 0 ? -1 : h;
             mp->enabled_ns = 0;
+            mp->tap = NULL;   // the new handle may take the old one's ring slot: start from its next reports
             if (h >= 0) motion_restart(motion_player(p));
         }
         if (mp->handle >= 0 && (!mp->enabled_ns || now - mp->enabled_ns >= ENABLE_NS)) {
@@ -133,34 +204,25 @@ static void probe_log(int p, const float a[3], const float g[3], const double ac
     mp->n_reads = mp->n_unit = mp->n_same = mp->n_newts = mp->n_broken = 0;
 }
 
-// One read of player p's pad. dt from the last good read, 4 ms at the start or after a gap (motion_feed does the same).
-static void pad_read(int p, uint64_t now, int m, int feed) {
+// One report of player p's pad, taken at now (the kernel clock). dt from the reports' own timestamps, 4 ms at the
+// start or after a gap (motion_feed does the same).
+static void pad_sample(int p, const TapSample *smp, uint64_t now, int m, int feed) {
     MotionPad *mp = &mpads[p];
-    if (mp->handle < 0) return;
-    _Alignas(16) uint8_t data[PS5_PAD_DATA_SIZE];
-    memset(data, 0, sizeof data);
-    int rc = scePadReadState(mp->handle, data);
-    uint32_t buttons;
-    memcpy(&buttons, data + PS5_PAD_DATA_BUTTONS, sizeof buttons);
-    if (rc < 0 || !data[PS5_PAD_DATA_CONNECTED]) {
-        if (mp->live) pad_drop(p, rc < 0 ? "read failed" : "disconnected");
+    if (!smp->connected) {
+        if (mp->live) pad_drop(p, "disconnected");
         return;
     }
-    if (buttons & PS5_PAD_DATA_INTERCEPTED) return;   // the system has the pad: the game's sensor goes quiet (stale)
-    float a[3], g[3];
-    memcpy(a, data + PS5_PAD_DATA_ACC, sizeof a);
-    memcpy(g, data + PS5_PAD_DATA_GYRO, sizeof g);
+    if (smp->buttons & PS5_PAD_DATA_INTERCEPTED) return;   // the system has the pad: the game's sensor goes quiet
+    const float *a = smp->acc, *g = smp->gyro;
     if (m == 2) {
-        uint64_t ts;
-        memcpy(&ts, data + PS5_PAD_DATA_TIMESTAMP, sizeof ts);
         mp->n_reads++;
         mp->n_unit += a[0] == 0 && a[1] == 1 && a[2] == 0;
-        mp->n_same += !memcmp(mp->prev_imu, data + PS5_PAD_DATA_ACC, sizeof mp->prev_imu);
-        mp->n_newts += ts != mp->prev_ts;
-        memcpy(mp->prev_imu, data + PS5_PAD_DATA_ACC, sizeof mp->prev_imu);
-        mp->prev_ts = ts;
+        mp->n_same += !memcmp(mp->prev_imu, a, 12) && !memcmp(mp->prev_imu + 12, g, 12);
+        mp->n_newts += smp->ts != mp->prev_ts;
+        memcpy(mp->prev_imu, a, 12), memcpy(mp->prev_imu + 12, g, 12);
+        mp->prev_ts = smp->ts;
     }
-    double dt = mp->last_ns && now > mp->last_ns ? (double)(now - mp->last_ns) / 1e9 : 0.004;
+    double dt = mp->last_ts && smp->ts > mp->last_ts ? (double)(smp->ts - mp->last_ts) / 1e6 : 0.004;
     if (dt > 0.05) dt = 0.004;
     int sign = ps5_motion_sign_vote(&mp->cal, a, g, dt);
     double acc[3] = {0}, gyro[3] = {0};
@@ -174,7 +236,7 @@ static void pad_read(int p, uint64_t now, int m, int feed) {
         rt_log("input: DualSense motion of player %d on (accelerometer reads %s)", p + 1,
                sign > 0 ? "the push against gravity" : "gravity");
     }
-    mp->last_ns = now;
+    mp->last_ns = now, mp->last_ts = smp->ts;
     const double was_still = mp->cal.still_s, b0 = mp->cal.bias[0], b1 = mp->cal.bias[1], b2 = mp->cal.bias[2];
     ps5_motion_cal_step(&mp->cal, acc, gyro, dt);
     mp->n_broken += was_still > 0 && mp->cal.still_s == 0 && b0 == mp->cal.bias[0] && b1 == mp->cal.bias[1] &&
@@ -185,6 +247,39 @@ static void pad_read(int p, uint64_t now, int m, int feed) {
     atomic_store_explicit(&steer[p], st, memory_order_relaxed);
     atomic_store_explicit(&steer_at[p], now, memory_order_release);
     if (m == 2 && now - mp->probe_ns >= PROBE_NS) mp->probe_ns = now, probe_log(p, a, g, acc, gyro, roll, st);
+}
+
+// The reports the tap has kept for player p's pad since the last call, in order. Each is placed on the kernel clock
+// by its timestamp's distance from the newest one (taken as now), never before the previous one: the fusion sees the
+// 4 ms steps the pad sent, not this thread's wake-ups.
+static void pad_drain(int p, uint64_t now, int m, int feed) {
+    MotionPad *mp = &mpads[p];
+    if (mp->handle < 0) return;
+    Tap *t = tap_find(mp->handle);
+    if (!t) return;   // the template has not read this pad since the tap was wanted
+    uint32_t fails = atomic_load_explicit(&t->fails, memory_order_acquire);
+    if (t != mp->tap) {   // a new ring (or reused slot): start from what comes next
+        mp->tap = t, mp->fails = fails;
+        atomic_store_explicit(&t->tail, atomic_load_explicit(&t->head, memory_order_acquire), memory_order_release);
+        return;
+    }
+    if (fails != mp->fails) {
+        mp->fails = fails;
+        if (mp->live) pad_drop(p, "read failed");
+    }
+    uint32_t h = atomic_load_explicit(&t->head, memory_order_acquire);
+    uint32_t tl = atomic_load_explicit(&t->tail, memory_order_relaxed);
+    if (h == tl) return;
+    if (h - tl > TAP_RING) tl = h - TAP_RING;   // the slot changed hands under us: what is there now
+    uint64_t newest = t->ring[(h - 1) % TAP_RING].ts;
+    for (; tl != h; tl++) {
+        TapSample smp = t->ring[tl % TAP_RING];
+        uint64_t back_ns = newest > smp.ts ? (newest - smp.ts) * 1000 : 0;
+        uint64_t at = back_ns < now ? now - back_ns : now;
+        if (mp->last_ns && at <= mp->last_ns) at = mp->last_ns + 1;   // a later wake-up placed it before the last one
+        pad_sample(p, &smp, at, m, feed);
+    }
+    atomic_store_explicit(&t->tail, h, memory_order_release);
 }
 
 static void motion_pad_main(void *arg) {
@@ -200,11 +295,13 @@ static void motion_pad_main(void *arg) {
         uint64_t now = kern_now_ns();
         if (!scanned || now - scanned >= SCAN_NS) knobs(), scan(&slots, now), scanned = now;
         const int m = atomic_load(&mode), feed = input_motion_enabled();
+        atomic_store_explicit(&tap_wanted, feed || m, memory_order_relaxed);
         if (!feed && !m) {   // nothing wants the sensor: look again at the next scan
+            for (int p = 0; p < PAD_SLOTS; p++) mpads[p].tap = NULL;   // and start from fresh reports then
             plat_wait_ns(SCAN_NS / 4);
             continue;
         }
-        for (int p = 0; p < PAD_SLOTS; p++) pad_read(p, now, m, feed);
+        for (int p = 0; p < PAD_SLOTS; p++) pad_drain(p, now, m, feed);
         plat_wait_ns(TICK_NS);
     }
 }

@@ -253,8 +253,11 @@ def compile_objects(sdk: Path, template: Path, includes: list[Path], env: dict[s
         ninja += ["rule prt", f"  command = {invocation} -MMD -MF $out.d -c $in -o $out",
                   "  depfile = $out.d", "  deps = gcc", "  description = compile $in"]
         files += [(prt / f"{name}.c", Path("compiler-rt") / f"{name}.c", "prt") for name in PROFILE_RT_FILES]
+    # The template's pad poll reads through runtime/input/ps5_motion_pad.c's tap, which hands the motion thread the
+    # gyro and accelerometer of every report (the template keeps buttons and sticks only). A second reader of its own
+    # (scePadReadState) took the reports out of the game's queue: T-046, 09/12/2026.
+    defines = {Path("template/platform.c"): "-DscePadRead=ps5_pad_read_tap"}
     # extensions (--ext): each folder's entry point renamed by its define (tools/build/ext_glue.py)
-    defines = {}
     for source, define in ext_sources(ext or []):
         relative = Path("ext") / define.rsplit("__", 1)[1] / source.name
         files.append((source, relative, "cxx" if source.suffix == ".cpp" else "cc"))

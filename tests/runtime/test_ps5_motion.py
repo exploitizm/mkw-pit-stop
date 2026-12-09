@@ -12,7 +12,9 @@ harness checks:
   a still pad as noisy as the console's (+-0.035 G, stray samples) learnt to 0.1 deg/s; the tilt through a gyro-only turn and settled by the accelerometer, roll independent of pitch, the steering value (dead zone,
   symmetry, clamp, sensitivity, NaN) and the stick mix (override, clamp, no jump);
 - part 2, ps5_motion_pad.c: players 1-4 from the login list, the sensor enabled per handle and again every 2 s, each
-  player's fusion fed, a disconnect, a failed read and a changed handle starting over, the intercepted pad and
+  player's fusion fed from the reports the game's poll reads through the tap (the game gets them byte for byte; no
+  read of its own, which emptied the game's queue on the console; every report of a 4-report poll fed 4 ms apart; a
+  stalled thread's ring drops, never overruns; nothing copied while nobody wants the sensor), a disconnect, a failed read and a changed handle starting over, the intercepted pad and
   MKW_MOTION=0 not fed, steering only with MKW_PS5_GYRO_STEER=1 (left mirrors right, sensitivity live, bad knobs fall
   back, stale after 100 ms, none in probe mode).
 Negative controls: ps5_motion.c with the face axis's sign flipped, with the steering clamp removed, with the bias learnt
