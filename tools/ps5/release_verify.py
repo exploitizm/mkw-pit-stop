@@ -263,7 +263,22 @@ def parse_bench_log(text: str, ended: str | None = None) -> dict:
     start = text.find(WINDOW)
     end = text.rfind("bench: result")
     window = text[start if start >= 0 else 0 : end if end >= 0 else len(text)]
-    speeds = [float(s) for s in SPEED.findall(window)]
+    # Racing only (race_scene.c's "race: in a race" / "out of the race"): MKW_DYN_FPS (on in the PS5 profile) holds a
+    # race at 1.00x but allows at most 2 steps a frame outside one and leaves movies to the game, so a rally's opening
+    # read 0.85-0.94x in ps5-0.5.0's benches while every race window was 0.99-1.00x.
+    # The whole log is walked: the first race begins just before the window opens.
+    speeds, racing, inside = [], False, start < 0
+    for line in text.splitlines():
+        if WINDOW in line:
+            inside = True
+        elif "bench: result" in line:
+            break
+        elif "race: in a race" in line:
+            racing = True
+        elif "race: out of the race" in line:
+            racing = False
+        elif inside and racing and (m := SPEED.search(line)):
+            speeds.append(float(m.group(1)))
     metrics["game_speed_min"] = min(speeds) if speeds else None
     slow = sum(1 for s in SLOW.findall(window) if float(s) > 500)
     worst = metrics.get("worst_frame_ms")

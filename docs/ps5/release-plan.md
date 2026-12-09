@@ -63,7 +63,7 @@ For each game version, oldest first:
 
 Measured from the log: `avg_fps`, `low_1pct_fps`, `low_01pct_fps`, `worst_frame_ms` (`bench: result`),
 `frames_over_33ms`, `frames_over_50ms` (`bench: frames over`), `free_min_mib`, `largest_min_mib`, `oom_reliefs`
-(`bench: memresult`), `game_speed_min` (`game: speed` inside the bench window), `frames_over_500ms` (`perf: slow
+(`bench: memresult`), `game_speed_min` (`game: speed` windows logged while racing, between `race: in a race` and `race: out of the race`: the dynamic frame rate keeps races at 1.00x but not a rally's opening), `frames_over_500ms` (`perf: slow
 frame` lines and the worst frame), `fatals` (`FATAL` lines), `crashes` (no result line, or the run ended another way).
 
 A run stopped halfway resumes: a version with a result is not benched again without `--rebench`.
