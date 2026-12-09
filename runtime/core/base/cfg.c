@@ -402,6 +402,7 @@ static const CfgRow rows[] = {
     K("MENU_TEST_MODS"),
     K("MENU_TEST_SET"),
     K("MESH_COMPUTE"),
+    K("MESH_SPARE"),
     K("MINIMAL_LAYOUT"),
     K("MIRROR_GAP"),
     K("NGX_LOG"),
@@ -807,6 +808,11 @@ static const struct { const char *key, *value; } PS5[] = {
     // or more levels. ko-lod1 (watched, no flashes): 9,945 made low-detail, 8,890 made full within 1 s, blank frames
     // 1,902 -> 62, 137 frames over 33.3 ms (ko-defer1 133, budget off 164).
     {"ASTC_LOD_FIRST", "1"},
+    // Mesh scratch (vk_mesh_cs.c) in 16 MiB chunks since upstream #1127 (64 MiB before: a new 64 MiB vkAllocateMemory
+    // nearly every submission in a 4-player race, 7-29 ms each). Upstream keeps up to 96 (1.5 GiB) for reuse; here 16,
+    // 256 MiB at most, the 4 x 64 MiB kept before: the console's 12 GiB are the game's and the GPU's together, and
+    // a Knockout Tour runs with ~450 MiB free at its lowest. The log's peaks say what a race keeps and uses.
+    {"MESH_SPARE", "16"},
     // Texture checks peek their own pages instead of re-arming the 2 MiB write-watch snapshot (vk_mem_gen.c
     // vk_mem_changed_scoped). In-race A/B, two 1.0.0 races (24/11/2026): sceKernelMprotect arms 0.77 -> 0.24-0.28 ms a
     // frame, the game's write faults 13-14 -> 2.7-4.2, precheck spikes 11.0 -> 4.8 % and 6.9 -> 2.9 % of frames, busy

@@ -22,6 +22,9 @@
 // a frame in all, so 16 MiB a thread is enough for most; a larger draw still gets a chunk of its own size. Steam
 // Machine (Zen 4, RX 7600-class, RADV), 4 players, fixed 30 fps, 300 s races: chunks made 65 536 -> 64, none in host
 // memory, 1 % low 21.6-24.0 -> 23.5-25.8 fps (s274, s277, 05/12/2026).
+// MKW_MESH_SPARE: how many of them are kept (at most MESH_SPARE). The PS5 profile keeps 16 (256 MiB at most, the most
+// the 4 x 64 MiB before it kept): its 12 GiB are the game's and the GPU's together, and a race runs with ~450 MiB free.
+// The peak of chunks in use, those kept and those freed because the keep was full are logged ("vk: mesh scratch").
 #define MESH_CHUNK (16ull << 20)
 #define MESH_SPARE 96
 
@@ -37,20 +40,43 @@ typedef struct {
     int n, cap;
 } MeshHeld;
 
-static PlatMutex lock = PLAT_MUTEX_INIT;   // spare[]
+static PlatMutex lock = PLAT_MUTEX_INIT;   // spare[] and the counts below
 static MeshChunk spare[MESH_SPARE];
 static int nspare;
+static int live, live_peak, spare_peak, n_dropped;   // chunks made and not freed (in use + kept), their peak; drops
+
+static int spare_cap(void) {
+    static int cap = -1;
+    if (cap < 0) {
+        const char *e = cfg_get("MKW_MESH_SPARE");
+        int k = e && *e ? atoi(e) : MESH_SPARE;
+        cap = k < 0 ? 0 : k > MESH_SPARE ? MESH_SPARE : k;
+        rt_log("vk: mesh scratch: %llu MiB chunks, up to %d kept (MKW_MESH_SPARE)", (unsigned long long)(MESH_CHUNK >> 20), cap);
+    }
+    return cap;
+}
 // The chunks of the submission being recorded, per recording thread (MKW_REPLAY_PAR records chunks on several).
 static _Thread_local MeshHeld *cur;
 static _Thread_local uint64_t cur_fence;
 
 static void give_back(void *arg) {   // completion thread
     MeshHeld *h = arg;
+    int cap = spare_cap();
     for (int i = 0; i < h->n; i++) {
         plat_mutex_lock(&lock);
-        int kept = h->c[i].size == MESH_CHUNK && nspare < MESH_SPARE;
-        if (kept) spare[nspare] = h->c[i], spare[nspare++].used = 0;
+        int kept = h->c[i].size == MESH_CHUNK && nspare < cap, dropped = 0, sp = 0;
+        if (kept) {
+            spare[nspare] = h->c[i], spare[nspare++].used = 0;
+            if (nspare > spare_peak) spare_peak = nspare, sp = 1;
+        } else {
+            live--;
+            if (h->c[i].size == MESH_CHUNK) dropped = ++n_dropped;   // the keep was full: made again later
+        }
+        int kp = nspare;
         plat_mutex_unlock(&lock);
+        if (sp && (kp <= 8 || kp % 8 == 0)) rt_log("vk: mesh scratch: %d chunks kept (peak, %d MiB)", kp, kp * (int)(MESH_CHUNK >> 20));
+        if (dropped && !(dropped & (dropped - 1)))
+            rt_log("vk: mesh scratch: %d chunks freed with the keep full (MKW_MESH_SPARE %d)", dropped, cap);
         if (!kept) vmaDestroyBuffer(vk_ctx()->vma, h->c[i].buf, h->c[i].alloc);
     }
     free(h->c), free(h);
@@ -93,6 +119,11 @@ static int new_chunk(VkDeviceSize size, MeshChunk *out) {
         return 0;
     }
     out->size = n, out->used = 0;
+    plat_mutex_lock(&lock);
+    int peak = ++live > live_peak ? (live_peak = live) : 0;
+    plat_mutex_unlock(&lock);
+    if (peak && (peak <= 8 || peak % 8 == 0))
+        rt_log("vk: mesh scratch: %d chunks made and not freed (peak, in use or kept)", peak);
     return 1;
 }
 
