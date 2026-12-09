@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "note": "Verified 2-rally Knockout Tour release baselines per game version (warm cache, frame generation off, 1080p60), written by tools/ps5/release_verify.py --update-baselines after the user approves a release. null: no release run for that version yet; its first becomes the baseline. Only benchmark numbers belong here.",
+  "versions": {
+    "1.0.0": null,
+    "1.8.0": {
+      "release": "pre-release-T-022",
+      "date": "2026-12-07",
+      "avg_fps": 59.7,
+      "low_1pct_fps": 44.9,
+      "low_01pct_fps": 29.5,
+      "frames_over_33ms": 94,
+      "frames_over_50ms": 29,
+      "worst_frame_ms": 114.5,
+      "free_min_mib": 467,
+      "largest_min_mib": 272,
+      "oom_reliefs": 0,
+      "crashes": 0
+    },
+    "1.9.0": null
+  }
+}

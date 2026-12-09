@@ -11,6 +11,13 @@ function name, NVN2 over Vulkan), and the game's SM86 shaders become SPIR-V offl
 folder has a README that names each file: read it before opening the code. The open work is in
 [docs/project/roadmap.md](docs/project/roadmap.md).
 
+## Releases
+
+**When asked to draft or prepare a PS5 release (major, minor or patch), follow
+[docs/ps5/release-plan.md](docs/ps5/release-plan.md) and drive it with `tools/ps5/release_verify.py`**
+(`uv run tools/ps5/release_verify.py --version X.Y.Z --dry-run` first). It stops for the user before touching the
+console and before anything is tagged, released or sent to ProsperoStore.
+
 ## Hard rules
 
 - **No emulation.** No CPU interpreter or JIT, no GPU emulation below NVN2 (command streams, MME macros, QMDs, console
