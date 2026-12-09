@@ -17,6 +17,8 @@ static int failures;
 
 #include "platform.h"
 
+volatile int32_t plat_life_paused_v, plat_life_resume_gen_v;   // common.c's: the PS5 lifecycle's pause
+
 // ---- stubs
 static uint64_t s_now = 1000000000ull;
 static int s_race, s_menu;
@@ -236,6 +238,16 @@ int main(void) {
     CHECK(is_u(0, P1), "menus: player colour");
     s_race = 1;
     steps_s(1.0f);
+    // Home, the Control Center or a suspend (ps5_lifecycle.c's pause) while holding an item: the calm player colour,
+    // not gold; the race's colour again after
+    in_l2[0] = 255;
+    steps_s(1.0f);
+    plat_life_paused_v = 1;
+    steps_s(1.0f);
+    CHECK(is_u(0, P1), "paused: player colour, not the item's gold");
+    plat_life_paused_v = 0, in_l2[0] = 0;
+    steps_s(1.0f);
+    CHECK(is(0, RACE), "after the pause: racing blue again");
 
     // the switch, live: player and off at once, dynamic again
     set_bar("player");

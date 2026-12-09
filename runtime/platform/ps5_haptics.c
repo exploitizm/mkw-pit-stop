@@ -268,9 +268,15 @@ static void feeder(void *arg) {
         if (pads[0].port >= 0) probe_pulses(buf);
         else rt_log("hid: PS5 haptics probe: player 1 has no vibration port");
     }
-    uint64_t scanned = plat_now_ns(), moded = scanned;
+    uint64_t scanned = plat_now_ns(), moded = scanned, resumed = 0;
+    uint32_t gen = plat_life_resume_gen();
     for (;;) {
         uint64_t now = plat_now_ns();
+        if (plat_life_resume_gen() != gen) {   // back from Home or a suspend (ps5_lifecycle.c): a port the system
+            gen = plat_life_resume_gen();      // closed meanwhile is opened again, at once
+            resumed = now, scanned = 0, moded = 0;
+            for (int p = 0; p < PAD_SLOTS; p++) pads[p].refused = 0, pads[p].errors = 0;
+        }
         if (now - scanned >= SCAN_NS) knobs(), scan(&slots), scanned = now;
         int any = 0;
         for (int p = 0; p < PAD_SLOTS; p++) any |= pads[p].port >= 0;
@@ -290,11 +296,13 @@ static void feeder(void *arg) {
             Pad *pd = &pads[p];
             if (pd->port < 0) continue;
             want_read(p, last[p]);
+            if (plat_life_paused()) last[p][0].at = last[p][1].at = 0;   // the system UI has the pad: quiet at once
             synth(pd, buf, last[p], now, t);
             int orc = sceAudioOutOutput(pd->port, buf);   // blocks until the port has room: paces the thread
             if (orc >= 0) { pd->errors = 0; continue; }
             if (++pd->errors == 1) rt_log("hid: PS5 haptics of player %d: output failed 0x%08x", p + 1, (unsigned)orc);
-            if (pd->errors >= 50) pad_close(p, "output keeps failing", orc), pd->refused = 1;
+            // failing for good, unless just after a resume: then the port is opened again at the next scan
+            if (pd->errors >= 50) pad_close(p, "output keeps failing", orc), pd->refused = now - resumed > 10000000000ull;
             else plat_sleep_ms(5);
         }
     }

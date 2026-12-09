@@ -455,6 +455,7 @@ static const CfgRow rows[] = {
     K("PS5_OVERLAP"),
     K("PS5_PRIO_INHERIT"),
     K("PS5_PW_BATCH"),
+    K("PS5_SUSPEND"),
     K("PS5_TSC_CLOCK"),
     K("PUSH_STAGE"),
     K("PW_FAULT_BATCH"),

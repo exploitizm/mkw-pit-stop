@@ -90,14 +90,85 @@ void gfx_window_focus_changed(int in) {
 // A plugin's overlay covers the game (MkwPluginApi.focus_set(0, ..)), as the console's HOME menu does: the game hears
 // out of focus until the hold ends and is suspended if it lets the console do that (ov_system.c oe_hold_focus), and
 // the output is silent meanwhile (audio_mixer.c), with any MKW_BACKGROUND_MUTE.
-static volatile int32_t g_focus_hold;
-int gfx_window_focus_hold(int out, int suspend) {
-    out = out != 0;
-    if (plat_xchg32(&g_focus_hold, out) != out)
-        rt_log("gfx: a plugin %s", out ? "holds the game out of focus" : "gives the focus back to the window");
+// The PS5's system UI (Home, the Control Center, a suspend: platform/ps5_lifecycle.c) holds the game the same way, on
+// its own flag: either hold keeps the game out of focus, and ending one never ends the other's. The system's always
+// lets the game be suspended, as the console's HOME does; the game's focus handling mode still decides (an online
+// race runs on). hold_m: the plugin's thread and the lifecycle thread each apply the pair, never interleaved.
+static volatile int32_t g_focus_hold, g_plugin_suspend, g_sys_hold;
+static PlatMutex g_hold_m = PLAT_MUTEX_INIT;
+static int hold_apply(void) {
+    int out = g_focus_hold || g_sys_hold, suspend = g_sys_hold || (g_focus_hold && g_plugin_suspend);
     return oe_hold_focus(out, suspend);
 }
-int gfx_window_focus_held(void) { return g_focus_hold; }
+int gfx_window_focus_hold(int out, int suspend) {
+    out = out != 0;
+    plat_mutex_lock(&g_hold_m);
+    if (plat_xchg32(&g_focus_hold, out) != out)
+        rt_log("gfx: a plugin %s", out ? "holds the game out of focus" : "gives the focus back to the window");
+    plat_xchg32(&g_plugin_suspend, suspend != 0);
+    int r = hold_apply();
+    plat_mutex_unlock(&g_hold_m);
+    return r;
+}
+void gfx_window_system_hold(int out) {
+    out = out != 0;
+    plat_mutex_lock(&g_hold_m);
+    if (plat_xchg32(&g_sys_hold, out) != out)
+        rt_log("gfx: the system UI %s", out ? "holds the game out of focus" : "gives the focus back");
+    hold_apply();
+    plat_mutex_unlock(&g_hold_m);
+}
+int gfx_window_focus_held(void) { return g_focus_hold || g_sys_hold; }
+
+// ---- a suspend's GPU quiesce (platform/ps5_lifecycle.c, on its own thread): the queue lock taken and kept, so no
+// submission, present or sparse bind starts, then an empty submission with a fence on each queue waited for, all
+// within timeout_ns. 1 when everything finished; 0 when the lock or the GPU took too long (the suspend goes on: the
+// system's patience is longer than ours, a deadlock never). vk_lifecycle_resume gives the lock back (the same thread).
+static int g_life_locked;
+int vk_lifecycle_quiesce(uint64_t timeout_ns) {
+    const VkCtx *c = vk_ctx();
+    if (!c) return 1;
+    uint64_t t0 = plat_now_ns(), end = t0 + timeout_ns;
+    while (!vk_queue_trylock()) {
+        if (plat_now_ns() >= end) {
+            rt_log("lifecycle: the queue lock stayed held (owner %u) for %.0f ms: suspending without the drain",
+                   vk_queue_owner(), timeout_ns / 1e6);
+            return 0;
+        }
+        plat_sleep_ms(1);
+    }
+    g_life_locked = 1;
+    VkQueue qs[4] = {c->gfx_queue, c->xfer_queue, c->fg_queue, c->of_queue};
+    VkFence fences[4];
+    int n = 0, ok = 1;
+    for (int i = 0; i < 4; i++) {
+        int dup = !qs[i];
+        for (int j = 0; j < i; j++) dup |= qs[j] == qs[i];
+        if (dup) continue;
+        VkFenceCreateInfo fi = {.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+        if (vkCreateFence(c->device, &fi, NULL, &fences[n]) != VK_SUCCESS) { ok = 0; continue; }
+        // no batches: the fence signals once everything submitted to the queue before it has finished
+        if (vkQueueSubmit(qs[i], 0, NULL, fences[n]) != VK_SUCCESS) {
+            vkDestroyFence(c->device, fences[n], NULL);
+            ok = 0;
+            continue;
+        }
+        n++;
+    }
+    uint64_t now = plat_now_ns(), left = end > now ? end - now : 0;
+    int waited = !n || vkWaitForFences(c->device, (uint32_t)n, fences, VK_TRUE, left) == VK_SUCCESS;
+    // a fence still pending may not be destroyed: after a timeout the (at most four) fences are left to the device
+    if (waited)
+        for (int i = 0; i < n; i++) vkDestroyFence(c->device, fences[i], NULL);
+    ok &= waited;
+    if (!ok) rt_log("lifecycle: the GPU drain did not finish in %.0f ms", timeout_ns / 1e6);
+    return ok;
+}
+void vk_lifecycle_resume(void) {
+    if (!g_life_locked) return;
+    g_life_locked = 0;
+    vk_queue_unlock();
+}
 
 // The window was closed: the process ends with it, as in MNG, once a save Commit still running in the background is
 // done.

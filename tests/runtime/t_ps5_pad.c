@@ -267,6 +267,8 @@ int main(void) {
 #include "platform.h"
 #include "ps5_pad_dsp.h"
 
+volatile int32_t plat_life_paused_v, plat_life_resume_gen_v;   // common.c's: the PS5 lifecycle's pause
+
 // ---- the stubs: users, pads and ports as the test sets them
 static int32_t s_initial = 100, s_list[4] = {100, -1, -1, -1};
 static int s_handle_ok[1024];            // by user: scePadGetHandle succeeds

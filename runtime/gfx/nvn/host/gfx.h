@@ -32,7 +32,10 @@ int gfx_window_focused(void);
 void gfx_swapchain_lock(void);     // the present path's swapchain lock (Reflex's calls, vk_reflex_frame.c)
 void gfx_swapchain_unlock(void);
 int gfx_window_focus_hold(int out, int suspend);   // MkwPluginApi.focus_set: out of focus and silent while held; 1 suspended
-int gfx_window_focus_held(void);
+int gfx_window_focus_held(void);                    // either hold (a plugin's, the system UI's)
+void gfx_window_system_hold(int out);              // PS5 Home, Control Center, suspend (ps5_lifecycle.c): as HOME
+int vk_lifecycle_quiesce(uint64_t timeout_ns);     // queue lock kept, every queue drained; 1 done, 0 timed out
+void vk_lifecycle_resume(void);                    // the queue lock back (the quiescing thread)
 int gfx_window_lines(void);   // lines of the picture the window will show (monitor in fullscreen); 0 unknown
 int gfx_window_shape(int *w, int *h);   // its width and lines; 0 unknown (w and h then untouched)
 

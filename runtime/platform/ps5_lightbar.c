@@ -222,7 +222,10 @@ static void tick(uint64_t now) {
         f[i] = atomic_load_explicit(&feeds[i].v, memory_order_relaxed);
         connected += f[i] >> 24 & 1;
     }
-    Input in = {.mode = mode, .multi = connected >= 2, .race = race_scene_on(), .pitstop = menu_is_open()};
+    // paused (Home, the Control Center, a suspend: ps5_lifecycle.c): the menus' calm player colour, no drift, item or
+    // flash from a race the game is not running; the race's colours come back on the first tick after
+    int paused = plat_life_paused();
+    Input in = {.mode = mode, .multi = connected >= 2, .race = race_scene_on() && !paused, .pitstop = menu_is_open()};
     for (int i = 0; i < PLAYERS; i++) {
         Pad *pd = &pads[i];
         uint32_t peak = atomic_exchange_explicit(&peaks[i].v, 0, memory_order_relaxed);
@@ -234,8 +237,8 @@ static void tick(uint64_t now) {
         }
         int fresh = !pd->was_connected;
         if (fresh) *pd = (Pad){.was_connected = 1};
-        in.l2 = (uint8_t)(f[i] >> 16), in.r2 = (uint8_t)(f[i] >> 8), in.lx = (uint8_t)f[i];
-        in.peak = (float)peak / 255.0f;
+        in.l2 = paused ? 0 : (uint8_t)(f[i] >> 16), in.r2 = paused ? 0 : (uint8_t)(f[i] >> 8), in.lx = (uint8_t)f[i];
+        in.peak = paused ? 0.0f : (float)peak / 255.0f;
         in.player_rgb = atomic_load_explicit(&colours[i].v, memory_order_relaxed);
         Rgb t;
         int snap = model_step(&pd->m, &in, now, dt, &t);
