@@ -1,4 +1,4 @@
-// Guest heap census (MKW_HEAP_CENSUS=1, game 1.8.0): how much of the guest memory the runtime backs is free inside the
+// Guest heap census (MKW_HEAP_CENSUS=1, any version): how much of the guest memory the runtime backs is free inside the
 // game's own heaps, by reading the game's heap tree. The Knockout Tour runs of 27/11/2026 ran out of direct memory with
 // the guest heap (8,226 MiB, backed lazily) at 3,495 MiB backed and growing ~66-94 MiB/min; memgrow2 (16/11/2026) had
 // found ~1.2 GiB of one pool to be data of courses already left. Freed blocks stay backed: the game's allocator keeps

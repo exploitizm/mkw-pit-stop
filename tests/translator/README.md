@@ -23,4 +23,4 @@ C sources the tests here build with the compiler at hand and run:
 
 | `test_patches_mkw_190.py` | Both 1.9.0 zstd MultiFrame calls reach the host decoder; optional binary database coverage |
 
-| `test_fork_patches.py` | 1.8.0/1.9.0 texture-heap host targets, fixed-resolution flags and optional full ExeFS patch/caller validation |
+| `test_fork_patches.py` | 1.0.0/1.8.0/1.9.0 texture-heap host targets, fixed-resolution flags and optional full ExeFS patch/caller validation |

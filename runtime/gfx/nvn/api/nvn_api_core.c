@@ -379,8 +379,8 @@ static void pool_label(const pool_t *o, int live) {
 // 27/11/2026), run by an allocator of the game's own: the chain names the code that owns it.
 #define POOL_CHAIN_MIN (64ull << 20)
 
-// agl::TextureDataMgr's texture pool (1.8.0): the pool its heap setup main+0xb2d8c0 makes through the pool wrapper
-// main+0xa91980, whose call returns to main+0xb2d9c8 (koOWN, 27/11/2026: 2,372 MiB, flags 0x24). heap_census.c walks
+// agl::TextureDataMgr's texture pool (1.8.0 addresses below; every version's texheap_pool_lr in version.c): the pool
+// its heap setup main+0xb2d8c0 makes through the pool wrapper main+0xa91980, whose call returns to main+0xb2d9c8 (koOWN, 27/11/2026: 2,372 MiB, flags 0x24). heap_census.c walks
 // the compactible heap that manages it, whose control object lies right after the storage.
 uint64_t nvn_agl_tex_pool_base, nvn_agl_tex_pool_size;
 static void agl_tex_pool_note(const Cpu *c, const pool_t *o) {
