@@ -82,8 +82,11 @@ STAGES = ("preflight", "backup", "bench", "restore", "package")
 BACKUP_ITEMS = ("profile", "backups", "mods", "mkw.ini")
 PROTECTED = ("updates/", "game/", "sce_sys/", "pitstop-game-dirs.txt")
 # Folders the game itself made: FTP may not remove what is in them (owned by the title's uid, 22/11/2026); a file left
-# there is reported, not fatal. A cache or build file that stays is fatal: the bench would not start clean.
-GAME_OWNED = ("profile/", "backups/", "mods/", "logs/", "cap/")
+# there is reported, not fatal. A cache or build file that stays is fatal: the bench would not start clean. cache/
+# holds the fixed-resolution RomFS files the game writes per game version (general_format.Product_<ver>), and
+# profile.<tag>/ are profile folders set aside by earlier test runs: both refused FTP removal on the first real run
+# (ps5-0.5.0, 09/12/2026).
+GAME_OWNED = ("profile/", "backups/", "mods/", "logs/", "cap/", "cache/", "profile.")
 
 # The benchmark: what the console runs (the PS5 profile's 60 fps, no frame generation) at a fixed 1080p.
 BENCH_INI = (
