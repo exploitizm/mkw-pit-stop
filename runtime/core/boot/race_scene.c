@@ -50,6 +50,7 @@ static void node_start(Cpu *c, int k) {
     if (in_race && !was && role == RT_RACE_CHAT) mkw_trophies_free_roam();
     else if (in_race && !was) mkw_trophies_race_start(time_trial);
     else if (was && !in_race && role == RT_RACE_CHAT) mkw_trophies_race_finish();
+    if (was && !in_race) mkw_trophies_scene_left();   // free roam counts only if it lasted (the title's does not)
     rt_call(c, orig[k], 8, c->x[0], c->x[1], c->x[2], c->x[3], c->x[4], c->x[5], c->x[6], c->x[7]);
 }
 

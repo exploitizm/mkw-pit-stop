@@ -6,7 +6,16 @@
 // files the game opens (fs_host.c: a cup's opening Movie/<Cup>Op.webm and ending Movie/EdEmblem_<Cup>_00.webm, a
 // rally's opening Movie/<Rally>_OP.webm; presence.c and bench.c read the same names), the players on this machine
 // (ov_split_players), Pit Stop opening and the mods enabled at start (MKW_MODS). A race that is quit never reaches
-// ChatUIReady, so it does not count; a Knockout Tour rally is one race from its countdown to its finish.
+// ChatUIReady, so it does not count; a Knockout Tour rally is one race from its countdown to its finish (its legs run
+// one into the next with no ChatUIReady between them: Green Light and the race counters move at the rally's end).
+//
+// Two look-alikes, both seen in a Knockout Tour bench on 1.9.0 (T-049, 09/12/2026), where Grand Prix Rookie and Open
+// Road unlocked with no cup or free roam played:
+// - a rally ends with an emblem movie too, named after the rally (EdEmblem_SV01_00 after SV01_OP), as a cup's after
+//   the cup (EdEmblem_Kinoko_00 after KinokoOp): an emblem is a cup's only out of Knockout Tour and not the rally's;
+// - after a rally (and a cup) the game builds the world scene under the title menu: ReadyFreeRun and ChatUIReady, as
+//   free roam starts, then ReturnToTitleMenu a frame later. Free roam counts once it has lasted FREE_ROAM_NS with no
+//   node taking it out of the world (checked at the next file the game opens, it streams the world, or as it ends).
 //
 // MKW_TROPHIES: 1 (the PS5's default) loads <profile>/trophies.json and shows each unlock (the system's banner on the
 // PS5, the overlay's notice line elsewhere); 0: nothing starts, every hook returns at one load; probe (mkw.ini only):
@@ -33,6 +42,8 @@
 #endif
 
 #define MARATHON_NS (2ull * 3600 * 1000000000ull)   // Marathon: a race finished 2 h after start
+#define FREE_ROAM_NS (10ull * 1000000000ull)           // free roam this long is the player's (the title's: ~1 frame)
+#define RALLY_MAX 32                                    // a rally's name ("SV01"), from its opening movie
 
 enum {
     T_FIRST_RACE, T_GP_ROOKIE, T_KO_SURVIVOR, T_OPEN_ROAD, T_TIME_TRIAL, T_COUCH, T_FULL_HOUSE, T_PIT_CREW, T_MODS,
@@ -73,6 +84,9 @@ static _Atomic int on;     // the engine runs: the hooks act
 static _Atomic int mode;   // what the files say the player chose (MODE_*)
 static int mods_on;        // MKW_MODS named a mod at start (read once: a restart setting)
 static uint64_t start_ns;
+static _Atomic uint64_t free_since;   // free roam began then (plat_now_ns, never 0); 0: not in free roam
+// the last rally's name, written and read on the thread that opens the game's files (fs_host.c)
+static char rally[RALLY_MAX];
 
 // World Tourer: how many of the four ways to play have their trophy (progress only goes up, so a recount is safe)
 static void tourer(void) {
@@ -112,7 +126,24 @@ void mkw_trophies_race_finish(void) {
 }
 
 void mkw_trophies_free_roam(void) {
-    if (active()) unlock_way(T_OPEN_ROAD);
+    if (!active()) return;
+    uint64_t now = plat_now_ns();
+    atomic_store_explicit(&free_since, now ? now : 1, memory_order_relaxed);
+}
+
+// Open Road once free roam has lasted FREE_ROAM_NS; leaving: free roam is over, whether it counted or not
+static void free_roam_check(int leaving) {
+    uint64_t since = atomic_load_explicit(&free_since, memory_order_relaxed);
+    if (!since) return;
+    int long_enough = plat_now_ns() - since >= FREE_ROAM_NS;
+    if (!long_enough && !leaving) return;
+    if (!atomic_compare_exchange_strong_explicit(&free_since, &since, 0, memory_order_relaxed, memory_order_relaxed))
+        return;   // another thread checked it first
+    if (long_enough) unlock_way(T_OPEN_ROAD);
+}
+
+void mkw_trophies_scene_left(void) {
+    if (active()) free_roam_check(1);
 }
 
 void mkw_trophies_pit_stop(void) {
@@ -127,6 +158,7 @@ static int ends_with(const char *s, size_t n, const char *tail) {
 // Called for every file the game opens: one load when off; the names compared only under Movie/, Layout/ and AI/
 void mkw_trophies_file_opened(const char *path) {
     if (!active()) return;
+    free_roam_check(0);   // free roam's time (one load when not in it)
     const char *dir = strstr(path, ":/");   // "content:/Movie/..." -> "Movie/..."
     dir = dir ? dir + 2 : path;
     while (*dir == '/') dir++;
@@ -139,9 +171,16 @@ void mkw_trophies_file_opened(const char *path) {
         size_t n = strlen(name);
         if (ends_with(name, n, "_OP.webm")) {   // a rally's opening ("<Rally>_OP"); a cup's is "<Cup>Op"
             atomic_store_explicit(&mode, MODE_KO, memory_order_relaxed);
-        } else if (!strncmp(name, "EdEmblem_", 9)) {   // a cup's ending, after its last race
-            unlock_way(T_GP_ROOKIE);
-            trophy_progress_index(T_GP_5, 1);
+            snprintf(rally, sizeof rally, "%.*s", (int)(n - 8), name);
+        } else if (!strncmp(name, "EdEmblem_", 9)) {   // "EdEmblem_<Cup or Rally>_00": a cup's or a rally's end
+            const char *who = name + 9;
+            size_t len = strcspn(who, "_.");
+            int rally_end = atomic_load_explicit(&mode, memory_order_relaxed) == MODE_KO ||
+                            (rally[0] && strlen(rally) == len && !memcmp(who, rally, len));
+            if (!rally_end) {   // Knockout Survivor counts at the rally's finish (mkw_trophies_race_finish)
+                unlock_way(T_GP_ROOKIE);
+                trophy_progress_index(T_GP_5, 1);
+            }
         } else if (ends_with(name, n, "Op.webm")) {
             atomic_store_explicit(&mode, MODE_GP, memory_order_relaxed);
         }

@@ -278,3 +278,76 @@ def test_trophies_negative_control_request_size(tmp_path):
     src = _copy(tmp_path, [SIZE_BREAK])
     _, r = _build(tmp_path, cc, src, "address,undefined")
     assert r.returncode != 0 and "3120" in r.stderr, "a request of another size built"
+
+
+# ---- Mario Kart World's triggers (runtime/core/boot/mkw_trophies.c) on the real engine: t_mkw_trophies.c, one
+# scenario per process. T-049 (09/12/2026, 1.9.0): a Knockout Tour bench unlocked Grand Prix Rookie (the rally's
+# EdEmblem_SV01_00 movie taken for a cup's) and Open Road (the title's world scene after the rally taken for free roam).
+
+ADAPTER = ROOT / "runtime/core/boot/mkw_trophies.c"
+ADAPTER_HARNESS = ROOT / "tests/runtime/t_mkw_trophies.c"
+SCENARIOS = ["ko", "ko_twice", "gp", "ko_then_gp", "gp_then_ko", "rally_emblem_by_name", "free_roam",
+             "free_roam_left", "free_roam_short", "off"]  # fmt: skip
+# the game's headers the adapter includes, cut to what it calls (the harness defines them)
+STUBS = {
+    "cfg.h": "#pragma once\nconst char *cfg_get(const char *name);\nconst char *cfg_value(const char *name);\n",
+    "host.h": "#pragma once\n#include <stdint.h>\nvoid rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));\n"
+    "typedef struct { const char *exefs, *romfs, *profile; } RtConfig;\nconst RtConfig *rt_config(void);\n"
+    "int ov_split_players(void);\n",
+    "menu.h": "#pragma once\nvoid menu_notice(const char *text, int seconds);\n",
+    "platform/platform.h": "#pragma once\n#include <stddef.h>\n#include <stdint.h>\ntypedef void (*PlatThreadFn)(void *arg);\n"
+    "int plat_thread_spawn(PlatThreadFn fn, void *arg, const char *name, size_t stack);\n"
+    "uint64_t plat_now_ns(void);\nvoid plat_sleep_ms(uint32_t ms);\n",
+}
+# (name, [(text in mkw_trophies.c, its broken replacement)], the scenario that must then fail)
+ADAPTER_BROKEN = [
+    ("emblem_always_cup", [("            if (!rally_end) {", "            if ((void)rally_end, 1) {")], "ko"),
+    ("emblem_mode_only", [("(rally[0] && strlen(rally)", "(0 && rally[0] && strlen(rally)")], "rally_emblem_by_name"),
+    ("free_roam_at_once", [("#define FREE_ROAM_NS (10ull * 1000000000ull)", "#define FREE_ROAM_NS 0ull")], "ko"),
+    ("free_roam_on_leave_only", [("    free_roam_check(0);   // free roam's time", "    (void)0;   // free roam's time")],
+     "free_roam"),
+]  # fmt: skip
+
+
+def _adapter_build(tmp_path, cc, edits=()):
+    stub = tmp_path / "stub"
+    for rel, text in STUBS.items():
+        (stub / rel).parent.mkdir(parents=True, exist_ok=True)
+        (stub / rel).write_text(text, encoding="utf-8")
+    boot = tmp_path / "boot"
+    boot.mkdir(exist_ok=True)
+    src = ADAPTER.read_text(encoding="utf-8")
+    for good, bad in edits:
+        assert src.count(good) == 1, f"mkw_trophies.c changed, update the control: {good!r}"
+        src = src.replace(good, bad)
+    (boot / "mkw_trophies.c").write_text(src, encoding="utf-8")
+    shutil.copy(ADAPTER.with_suffix(".h"), boot / "mkw_trophies.h")
+    exe = tmp_path / "t_mkw_trophies"
+    cmd = [cc, "-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-Wshadow", "-fsanitize=address,undefined",
+           "-fno-sanitize-recover=all", "-I", str(boot), "-I", str(stub), "-I", str(TROPHIES), str(ADAPTER_HARNESS),
+           str(boot / "mkw_trophies.c"), *(str(TROPHIES / f) for f in SOURCES[:3]), "-o", str(exe), "-lpthread"]  # fmt: skip
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    return exe
+
+
+def _adapter_run(exe, tmp_path, scenario):
+    profile = tmp_path / f"profile-{scenario}"
+    profile.mkdir()
+    return subprocess.run([str(exe), str(profile), scenario], capture_output=True, text=True, timeout=120)
+
+
+def test_mkw_trophies_triggers(tmp_path):
+    exe = _adapter_build(tmp_path, _need_cc())
+    for scenario in SCENARIOS:
+        r = _adapter_run(exe, tmp_path, scenario)
+        assert r.returncode == 0 and r.stdout.strip().endswith("ok"), scenario + ": " + r.stdout + r.stderr
+
+
+@pytest.mark.parametrize("name,edits,scenario", ADAPTER_BROKEN, ids=[b[0] for b in ADAPTER_BROKEN])
+def test_mkw_trophies_negative_control(tmp_path, name, edits, scenario):
+    """Each copy breaks one rule; some scenario must fail (the named one when given)."""
+    exe = _adapter_build(tmp_path, _need_cc(), edits)
+    runs = {s: _adapter_run(exe, tmp_path, s) for s in ([scenario] if scenario else SCENARIOS)}
+    failed = [s for s, r in runs.items() if r.returncode != 0 and "FAILED" in r.stdout]
+    assert failed, f"{name} passed every scenario"

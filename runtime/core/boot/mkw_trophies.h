@@ -13,6 +13,7 @@ void mkw_trophies_shutdown(void);   // plat_exit: the last progress written
 void mkw_trophies_race_start(int time_trial);
 void mkw_trophies_race_finish(void);
 void mkw_trophies_free_roam(void);
+void mkw_trophies_scene_left(void);   // a race or free roam left by any node: free roam counts only if it lasted
 void mkw_trophies_file_opened(const char *path);   // fs_host.c: every file the game opens (the mode, a cup's end)
 void mkw_trophies_pit_stop(void);                  // pit_stop.cpp: Pit Stop opened
 
