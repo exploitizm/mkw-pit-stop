@@ -48,6 +48,7 @@ import json
 import os
 import posixpath
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -141,6 +142,14 @@ def select_versions(version: str, override: str | None = None) -> list[str]:
 
 def short(game_version: str) -> str:
     return game_version.replace(".", "")
+
+
+def seq_table(game_version: str) -> Path | None:
+    """build/seq_nodes-<nnn>.tsv (1.0.0 also build/seq_nodes.tsv): the phase table MKW_BENCH drives the menus by
+    (seqwatch.c). prepare_ps5 copies build/seq_nodes*.tsv into a source checkout's stage; without it the bench sits
+    in the menus until its timeout (ps5-0.5.0: 1.0.0 twice, 70 min each)."""
+    names = [f"seq_nodes-{short(game_version)}.tsv"] + (["seq_nodes.tsv"] if game_version == "1.0.0" else [])
+    return next((ROOT / "build" / n for n in names if (ROOT / "build" / n).is_file()), None)
 
 
 def resolve_dumps(versions: list[str], given: dict[str, Path | None]) -> dict[str, Path]:
@@ -714,8 +723,15 @@ class Runner:
     def bench_one(self, gv: str, baselines: dict) -> dict:
         out = BENCH_OUT / self.version / gv
         self.say(f"bench {gv}: clean, build, deploy, cold boot ({' '.join(COLD_SETS)}), KO ({' '.join(KO_SETS)})")
+        table = seq_table(gv)
+        if table is None and not self.dry:
+            raise ReleaseError(
+                f"bench {gv}: no build/seq_nodes-{short(gv)}.tsv (uv run tools/analisis/bin/seq_nodes.py)"
+            )
         self.clean()
         stage = self.build(gv)
+        if table is not None and not self.dry and not (stage / table.name).is_file():  # built before the table
+            shutil.copy2(table, stage / table.name)
         self.deploy(stage, BENCH_INI)
         if self.dry:
             return {}
