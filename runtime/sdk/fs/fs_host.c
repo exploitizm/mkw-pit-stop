@@ -199,18 +199,21 @@ static int remove_tree_retry(const char *path) {
 //   <profile>/save-tx/ready-<n>/   a finished commit not swapped in yet: the newest save
 //   <profile>/save-tx/old/         the committed save a Commit replaced, on its way to save-backup
 //
-// Commit: (1) copy work to new and flush every file (FlushFileBuffers) and directory, a file equal to the newest
-// save's as a hard link to it; (2) rename new to ready-<n>, the commit point, and delete the ready-<n> it supersedes;
-// (3) rename save/<uid> to old; (4) rename ready-<n> to save/<uid>; (5) move old to save-backup/<UTC time> and keep
-// the newest three. Every rename is durable (plat_fs_rename). Windows refuses (3) while any file under save/<uid> is
-// open, in this or another process (a virus scanner, Explorer's preview, a sync tool), and a folder an elevated run
-// made can refuse it too. ready-<n> then stays the newest save: later working copies are made from it, and the next
-// Commit and the next start try (3) to (5) again. The game's Commit returns 0 once the steps are queued; a thread runs
-// them (95-135 ms on the game thread before, in the 1.4.3 fight save) while every change to the working copy waits in
-// save_touched, and Unmount and the next Commit wait too. A crash in that time loses this Commit only, and a failed
-// one is logged instead of returned. The recovery rule at start (save_recover):
-//   new present          an unfinished copy: deleted (rollback). An older build renamed save/<uid> away before its
-//                        finished copy: with save/<uid> and ready-<n> absent, new is that copy and becomes save/<uid>;
+// Commit: (1) copy work to new and flush every file (FlushFileBuffers) and directory, a file equal to the newest save's
+// as a hard link to it (without hard links, as on the PS5, moved there from it: "commits without hard links"); (2)
+// rename new to ready-<n>, the commit point, and delete the ready-<n> it supersedes; (3) rename save/<uid> to old; (4)
+// rename ready-<n> to save/<uid>; (5) move old to save-backup/<UTC time> and keep the newest three. Every rename is
+// durable (plat_fs_rename). Windows refuses (3) while any file under save/<uid> is open, in this or another process (a
+// virus scanner, Explorer's preview, a sync tool), and a folder an elevated run made can refuse it too. ready-<n> then
+// stays the newest save: later working copies are made from it, and the next Commit and the next start try (3) to (5)
+// again. The game's Commit returns 0 once the steps are queued; a thread runs them (95-135 ms on the game thread
+// before, in the 1.4.3 fight save) while every change to the working copy waits in save_touched, and Unmount and the
+// next Commit wait too. A crash in that time loses this Commit only, and a failed one is logged instead of returned.
+// The recovery rule at start (save_recover):
+//   new present          an unfinished copy: deleted (rollback), after unstage has moved back the files it took from
+//                        the save (save-tx/moving, the journal of a commit without hard links). An older build renamed
+//                        save/<uid> away before its finished copy: with save/<uid> and ready-<n> absent, new is that
+//                        copy and becomes save/<uid>;
 //   ready-<n> present    the highest n is the newest save and (3) to (5) run (roll forward); the others are deleted;
 //   save/<uid> absent    with no ready-<n> either, old goes back to save/<uid>.
 // Then old, if present, goes to save-backup, and work (changes no Commit took) is deleted.
@@ -321,6 +324,155 @@ static int copy_tree(const char *src, const char *dst, const char *base, int dur
     listing_free(l.e, l.n);
     if (!bad && durable) plat_fs_sync_dir(dst);
     return bad;
+}
+
+// ---- commits without hard links
+// The PS5 title has no link(): a title cannot load libkernel_sys, so the link recipe binds link to the SDK's ps5_link,
+// which always fails with EOPNOTSUPP (PS5_PayloadSDK platform/src/posix.c, PS5_Vulkan tools/radv-link.sh). copy_tree
+// then copied every file at every Commit: 11-12 files, 152-169 MiB (ten ~17 MiB race replays), and under the console's
+// write limit for a title (PIT1, 23/11/2026) commits grew from 1.7 s to 100-130 s within a Knockout run; the game's
+// next save change waits for the commit in flight, so the rally results screen stood still for 117 s (t054-move0,
+// 09/12/2026). Without links a Commit instead:
+//   (1a) copies to new only the files of work that differ from the newest save's (or are not in it), each flushed;
+//   (1b) writes the journal save-tx/moving (the newest save's path, then each unchanged file's path) and flushes it;
+//   (1c) moves each unchanged file from the newest save into new, durably.
+// Then (2) to (5) as with links. The replaced save keeps only the files this Commit changed or deleted, so its backup
+// in save-backup holds those: the saves after it hold the rest. unstage (at start, and before an unfinished new is
+// deleted) moves every journal file found in new and missing from the save back before new goes; once new has become
+// ready-<n> the journal names nothing left in new and is deleted.
+static int links_ok = -1;   // hard links on the save's file system: 1 yes, 0 no, -1 not known yet
+static int tx_no_links;     // probe hook: commit as without hard links
+static uint64_t tx_last_bytes;  // probe: the bytes the last Commit wrote
+static char moving_path[1100];
+
+static int links_work(void) {
+    if (tx_no_links) return 0;
+    if (links_ok >= 0) return links_ok;
+    char *a = join(tx_root, "link-probe-a"), *b = join(tx_root, "link-probe-b");
+    plat_fs_unlink(b);
+    plat_fs_unlink(a);
+    links_ok = plat_file_write(a, "x", 1) && !plat_fs_link(a, b) && plat_fs_links(a) == 2;
+    plat_fs_unlink(b);
+    plat_fs_unlink(a);
+    free(a);
+    free(b);
+    if (!links_ok)
+        rt_log("fs: no hard links on the save's file system: a save Commit moves the unchanged files out of the "
+               "save it replaces, and that save's backup keeps only the files the Commit changed");
+    return links_ok;
+}
+
+typedef struct { char **rel; int n, cap; } Moves;
+
+static void moves_add(Moves *m, const char *rel) {
+    if (m->n == m->cap) {
+        m->cap = m->cap ? m->cap * 2 : 16;
+        m->rel = realloc(m->rel, (size_t)m->cap * sizeof *m->rel);
+        need(m->rel != NULL, "save commit moves");
+    }
+    m->rel[m->n] = strdup(rel);
+    need(m->rel[m->n] != NULL, "save commit moves");
+    m->n++;
+}
+
+static void moves_free(Moves *m) {
+    for (int i = 0; i < m->n; i++) free(m->rel[i]);
+    free(m->rel);
+    *m = (Moves){0};
+}
+
+// rel/name ("" rel: name) in a malloc'd string.
+static char *rel_join(const char *rel, const char *name) { return *rel ? join(rel, name) : strdup(name); }
+
+// Step (1a): the tree src (rel under the working copy) to dst, which must not exist: a file equal to base's at the
+// same path goes into mv instead of being copied, the others are copied and flushed. 0 on success.
+static int copy_changed(const char *src, const char *dst, const char *base, const char *rel, Moves *mv, int *nfiles,
+                        int *ncopied, uint64_t *bytes) {
+    if (plat_fs_mkdir(dst)) return -1;
+    Listing l;
+    if (list_dir(src, &l)) return -1;
+    int bad = 0;
+    for (int i = 0; i < l.n && !bad; i++) {
+        if (l.e[i].kind == PLAT_FS_LINK) continue;
+        char *s = join(src, l.e[i].name), *d = join(dst, l.e[i].name), *r = rel_join(rel, l.e[i].name);
+        char *b = base ? join(base, l.e[i].name) : NULL;
+        if (b && !exists(b)) free(b), b = NULL;
+        if (l.e[i].kind == PLAT_FS_DIR) bad = copy_changed(s, d, b, r, mv, nfiles, ncopied, bytes);
+        else {
+            if (b && same_file(s, b)) moves_add(mv, r);
+            else if (!(bad = copy_file(s, d, 1, bytes))) ++*ncopied;
+            *nfiles += !bad;
+            if (!bad && crashed()) bad = -1;
+        }
+        free(s), free(d), free(r), free(b);
+    }
+    listing_free(l.e, l.n);
+    if (!bad) plat_fs_sync_dir(dst);
+    return bad;
+}
+
+// Whether tree base holds an entry tree work does not (a file or folder the game deleted since).
+static int has_extra(const char *base, const char *work) {
+    Listing l;
+    if (list_dir(base, &l)) return 0;
+    int extra = 0;
+    for (int i = 0; i < l.n && !extra; i++) {
+        char *b = join(base, l.e[i].name), *w = join(work, l.e[i].name);
+        int kind = plat_fs_kind(w);
+        extra = kind != l.e[i].kind || (kind == PLAT_FS_DIR && has_extra(b, w));
+        free(b), free(w);
+    }
+    listing_free(l.e, l.n);
+    return extra;
+}
+
+// Step (1b): the journal, flushed before the first move. 0 on success.
+static int moves_journal(const char *base, const Moves *mv) {
+    size_t n = strlen(base) + 1;
+    for (int i = 0; i < mv->n; i++) n += strlen(mv->rel[i]) + 1;
+    char *text = malloc(n + 1), *p = text;
+    need(text != NULL, "save commit journal");
+    p += sprintf(p, "%s\n", base);
+    for (int i = 0; i < mv->n; i++) p += sprintf(p, "%s\n", mv->rel[i]);
+    int ok = plat_file_write_atomic(moving_path, text, (size_t)(p - text));
+    free(text);
+    if (ok) plat_fs_sync_dir(tx_root);
+    return ok ? 0 : -1;
+}
+
+// An unfinished commit's moves undone: each journal file still in new and missing from the save it came from goes
+// back there, then the journal goes. Before any deletion of new (at start, and when a Commit fails or is replaced):
+// -1 when a file could not go back, and new must then stay.
+static int unstage(void) {
+    uint64_t size = 0;
+    char *text = (char *)plat_file_read(moving_path, &size);
+    if (!text) {
+        plat_fs_unlink(moving_path);   // an empty or unreadable journal: written before any move, so nothing moved
+        return 0;
+    }
+    char *base = text, *nl = strchr(text, '\n');
+    int back = 0, lost = 0;
+    if (nl) {
+        *nl = 0;
+        for (char *r = nl + 1; *r;) {
+            char *end = strchr(r, '\n');
+            if (end) *end = 0;
+            char *n = join(new_root, r), *b = join(base, r);
+            if (exists(n) && !exists(b)) {
+                if (plat_fs_rename(n, b, 1)) lost++;
+                else back++;
+            }
+            free(n), free(b);
+            if (!end) break;
+            r = end + 1;
+        }
+    }
+    if (back || lost)
+        rt_log("fs: save commit: %d unchanged files moved back to the save an unfinished commit took them from%s", back,
+               lost ? "; some could not be: they stay in save-tx/new" : "");
+    if (!lost) plat_fs_unlink(moving_path);
+    free(text);
+    return lost ? -1 : 0;
 }
 
 static int listed_cmp(const void *a, const void *b) {
@@ -476,9 +628,11 @@ static void save_recover(void) {
         did = "completed an interrupted commit";
         has_save = 1;
     } else if (exists(new_root)) {
+        if (unstage()) rt_fatal("fs: cannot move the save's files back from an unfinished save commit");
         if (remove_tree(new_root)) rt_fatal("fs: cannot delete an unfinished save commit");
         did = "rolled back an unfinished commit";
     }
+    if (unstage()) rt_fatal("fs: cannot move the save's files back from an unfinished save commit");   // journal only
     if (!has_save && !*ready_root && exists(old_root)) {
         if (move_dir(old_root, save_root, MOVE_TRIES)) rt_fatal("fs: cannot roll back an interrupted save commit");
         did = "rolled back an interrupted commit";
@@ -514,20 +668,58 @@ static void work_discard(void) {
 
 // Commit of the save mount, tx_lock held. Steps (1) to (5) above; a failure before (2) leaves the newest save as it
 // was, one after it leaves the commit waiting in ready_root.
+// Step (1) without hard links: (1a) to (1c) of "commits without hard links". 0 when new holds the commit; 1 when
+// nothing changed (new deleted); -1 on failure, the newest save as it was.
+static int stage_moving(const char *base, int *nfiles, int *linked, uint64_t *bytes) {
+    Moves mv = {0};
+    int ncopied = 0;
+    if (copy_changed(work_root, new_root, base, "", &mv, nfiles, &ncopied, bytes)) {
+        moves_free(&mv);
+        return -1;
+    }
+    if (!ncopied && !has_extra(base, work_root)) {   // the game rewrote equal bytes: nothing moved yet
+        moves_free(&mv);
+        remove_tree(new_root);
+        return 1;
+    }
+    int bad = moves_journal(base, &mv);
+    if (!bad && crashed()) bad = -1;
+    for (int i = 0; i < mv.n && !bad; i++) {
+        char *b = join(base, mv.rel[i]), *n = join(new_root, mv.rel[i]);
+        if (plat_fs_rename(b, n, 1)) bad = -1;
+        else ++*linked;
+        free(b), free(n);
+        if (!bad && crashed()) bad = -1;
+    }
+    moves_free(&mv);
+    return bad;
+}
+
+// new deleted after a failed or replaced commit: its moved files go back first (unstage), and it stays when they cannot
+static void drop_new(void) {
+    if (unstage()) rt_log("fs: save commit: %s kept: files of the save are still in it", new_root);
+    else remove_tree(new_root);
+}
+
 static uint32_t save_commit_locked(void) {
     uint64_t t0 = plat_now_ns(), bytes = 0;
     int nfiles = 0, linked = 0;
     tx_step = tx_dead = 0;
     const char *base = exists(newest_save()) ? newest_save() : NULL;
-    if (remove_tree(new_root) || copy_tree(work_root, new_root, base, 1, &nfiles, &linked, &bytes)) {
+    int moving = base && !links_work(), staged = -1;
+    if (!unstage() && !remove_tree(new_root))
+        staged = moving ? stage_moving(base, &nfiles, &linked, &bytes)
+                        : copy_tree(work_root, new_root, base, 1, &nfiles, &linked, &bytes);
+    if (staged < 0) {
         if (tx_dead) return FS_R_INVALID_ARGUMENT;
         rt_log("fs: save commit: copying the working copy failed; the newest save is unchanged");
-        remove_tree(new_root);
+        drop_new();
         return FS_R_INVALID_ARGUMENT;
     }
     if (crashed()) return FS_R_INVALID_ARGUMENT;
-    if (base && linked == nfiles && same_tree(new_root, base)) {   // the game rewrote equal bytes: no save, no backup
-        remove_tree(new_root);
+    if (staged == 1 || (!moving && base && linked == nfiles && same_tree(new_root, base))) {
+        // the game rewrote equal bytes: no save, no backup
+        if (!moving) remove_tree(new_root);
         plat_xchg32(&save_dirty, 0);
         int waits = swap_in();
         if (tx_dead) return FS_R_INVALID_ARGUMENT;
@@ -539,9 +731,10 @@ static uint32_t save_commit_locked(void) {
     snprintf(ready, sizeof ready, "%s/ready-%010u", tx_root, ready_seq + 1);
     if (move_dir(new_root, ready, MOVE_TRIES)) {
         rt_log("fs: save commit: cannot finish the staging copy; the newest save is unchanged");
-        remove_tree(new_root);
+        drop_new();
         return FS_R_INVALID_ARGUMENT;
     }
+    if (moving) plat_fs_unlink(moving_path);   // new is ready-<n> now: the journal names nothing left in new
     ready_seq++;
     if (*ready_root) remove_tree(ready_root);   // superseded: the working copy it was made from held all of it
     snprintf(ready_root, sizeof ready_root, "%s", ready);
@@ -549,8 +742,10 @@ static uint32_t save_commit_locked(void) {
     if (crashed()) return FS_R_INVALID_ARGUMENT;
     int waits = swap_in();
     if (tx_dead) return FS_R_INVALID_ARGUMENT;
-    rt_log("fs commit save: %d files, %d changed (%.1f MiB written), %d unchanged linked, in %.0f ms%s", nfiles,
-           nfiles - linked, bytes / 1048576.0, linked, (plat_now_ns() - t0) / 1e6, waits ? "; waits in save-tx" : "");
+    tx_last_bytes = bytes;
+    rt_log("fs commit save: %d files, %d changed (%.1f MiB written), %d unchanged %s, in %.0f ms%s", nfiles,
+           nfiles - linked, bytes / 1048576.0, linked, moving ? "moved" : "linked", (plat_now_ns() - t0) / 1e6,
+           waits ? "; waits in save-tx" : "");
     return 0;
 }
 
@@ -622,6 +817,7 @@ static void storage_init(void *param) {
     make_dirs(backup_root);
     snprintf(new_root, sizeof new_root, "%s/new", tx_root);
     snprintf(old_root, sizeof old_root, "%s/old", tx_root);
+    snprintf(moving_path, sizeof moving_path, "%s/moving", tx_root);
     save_recover();   // before save_root is created: an absent save_root means a commit to complete
     make_dirs(save_root);
     snprintf(p, sizeof p, "%s/temp", profile);
@@ -1616,20 +1812,63 @@ static void probe_save_tx(const uint64_t *uid) {
         else mixed++;
         CHECK(ok && (va == vb) && (va == committed), "crash at commit step %d: tx_a %d, tx_b %d (old %d, new %d)", k,
               va, vb, committed, next);
-        CHECK(!exists(new_root) && !exists(old_root) && !*ready_root, "crash at commit step %d: staging left after "
-              "recovery", k);
+        CHECK(!exists(new_root) && !exists(old_root) && !*ready_root && !exists(moving_path),
+              "crash at commit step %d: staging left after recovery", k);
     }
     CHECK(steps >= 4 && olds && news && !mixed, "crash points: %d (%d old, %d new, %d mixed)", steps, olds, news,
           mixed);
     int backups = count_dirs(backup_root);
     CHECK(backups == SAVE_BACKUPS, "save-backup holds %d saves", backups);
 
-    // a Commit writes the changed file and links the unchanged one to the committed save it replaces
-    int kept = committed;
+    // the same with tx_b unchanged, so a Commit links it or (without hard links) moves it out of the newest save: a
+    // crash at any step, the moves included, leaves tx_a old or new and tx_b whole, in the save and at the next start
+    int b_kept = committed, steps_b = 0, olds_b = 0, news_b = 0, mixed_b = 0;
+    for (int k = 1; k < 64; k++) {
+        int next = ++gen, ok = tx_write(a, next);
+        tx_crash_at = k;
+        uint32_t r = tx_commit();
+        int died = tx_dead;
+        tx_crash_at = 0;
+        if (!died) {
+            steps_b = k - 1;
+            CHECK(ok && r == 0 && tx_read_committed("tx_a.sav") == next && tx_read_committed("tx_b.sav") == b_kept,
+                  "Commit of tx_a alone after the crash points");
+            committed = next;
+            break;
+        }
+        probe_restart(uid);
+        int va = tx_read(a), vb = tx_read(b), cb = tx_read_committed("tx_b.sav");
+        if (va == committed) olds_b++;
+        else if (va == next) news_b++, committed = next;
+        else mixed_b++;
+        CHECK(ok && va == committed && vb == b_kept && cb == b_kept, "crash at step %d of a Commit of tx_a alone: tx_a "
+              "%d (expected %d), tx_b %d, committed tx_b %d (expected %d)", k, va, committed, vb, cb, b_kept);
+        CHECK(!exists(new_root) && !exists(old_root) && !*ready_root && !exists(moving_path),
+              "crash at step %d of a Commit of tx_a alone: staging left after recovery", k);
+    }
+    CHECK(steps_b >= 4 && olds_b && news_b && !mixed_b,
+          "crash points with tx_b unchanged: %d (%d old, %d new, %d mixed)", steps_b, olds_b, news_b, mixed_b);
+
+    // a Commit writes the changed file and links the unchanged one to the committed save it replaces; without hard
+    // links it moves the unchanged one, and the replaced save's backup keeps only the changed file's old bytes
+    int kept = b_kept;   // tx_b, unchanged since the loop above
     CHECK(tx_write(a, ++gen) && tx_commit() == 0 && tx_read_committed("tx_a.sav") == gen &&
-          tx_read_committed("tx_b.sav") == kept && tx_links_committed("tx_b.sav") >= 2 &&
-          tx_links_committed("tx_a.sav") == 1, "Commit of one changed file: tx_a %d links, tx_b %d links",
-          tx_links_committed("tx_a.sav"), tx_links_committed("tx_b.sav"));
+          tx_read_committed("tx_b.sav") == kept && tx_last_bytes == TX_SIZE, "Commit of one changed file: tx_a %d, "
+          "tx_b %d (expected %d, %d), %llu bytes written", tx_read_committed("tx_a.sav"), tx_read_committed("tx_b.sav"),
+          gen, kept, (unsigned long long)tx_last_bytes);
+    if (links_work())
+        CHECK(tx_links_committed("tx_b.sav") >= 2 && tx_links_committed("tx_a.sav") == 1,
+              "Commit of one changed file: tx_a %d links, tx_b %d links", tx_links_committed("tx_a.sav"),
+              tx_links_committed("tx_b.sav"));
+    else {
+        static char names[64][48];
+        int nb = backup_names(names);
+        char *dir = nb ? join(backup_root, names[nb - 1]) : NULL;
+        char *ba = dir ? join(dir, "tx_a.sav") : NULL, *bb = dir ? join(dir, "tx_b.sav") : NULL;
+        CHECK(dir && exists(ba) && !exists(bb) && !exists(moving_path),
+              "without hard links, the newest backup holds the replaced tx_a only, and no journal is left");
+        free(dir), free(ba), free(bb);
+    }
     committed = gen;
 
     // a Commit that changed no byte (the game rewrites its files at start) makes no new save and no backup
@@ -1688,9 +1927,10 @@ static void probe_save_tx(const uint64_t *uid) {
     CHECK(!exists(ro_dir), "the next start deleted a working copy with read-only folders");
     free(ro_dir);
     free(ro_file);
-    printf("save tx: uncommitted writes visible to the game and dropped by a restart and by Unmount, commits kept; a "
-           "crash at each of %d commit steps recovers to the old save %d times, the new one %d times, mixed %d "
-           "times; %d backups\n", steps, olds, news, mixed, backups);
+    printf("save tx (%s): uncommitted writes visible to the game and dropped by a restart and by Unmount, commits "
+           "kept; a crash at each of %d commit steps recovers to the old save %d times, the new one %d times, mixed %d "
+           "times; %d backups\n", links_work() ? "hard links" : "no hard links: unchanged files moved", steps, olds,
+           news, mixed, backups);
 }
 
 static void probe_storage(void) {
@@ -1804,6 +2044,9 @@ static void probe_storage(void) {
           RES(S_ENTRY_TYPE, U(&type), U("save:/dir")) == FS_R_PATH_NOT_FOUND, "DeleteDirectoryRecursively");
     CHECK(tx_commit() == 0 && !fs_save_busy(), "Commit after the changes");
     probe_save_tx(uid);
+    tx_no_links = 1;   // the PS5's commits (ps5_link always fails): the same checks, unchanged files moved
+    probe_save_tx(uid);
+    tx_no_links = 0;
 
     // temporary and cache storage
     CHECK(RES(S_MOUNT_TEMP, U("temp")) == 0 && RES(S_CREATE_FILE, U("temp:/t.bin"), 4) == 0 && !fs_save_busy(),
