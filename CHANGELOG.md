@@ -23,7 +23,17 @@ before publishing) and optionally `### Known issues`.
 
 ### Tested
 
-TESTED_PLACEHOLDER
+On a base PS5, with this release's build made by the PC builder (`prepare_ps5.py`) from each game version's dump, a clean install, a cold boot, then a 2-rally Knockout Tour at 60 fps and 1080p (the release benchmark, `tools/ps5/release_verify.py`; 10/12):
+
+| Game | Average | 1% low | 0.1% low | Worst frame | Lowest free memory |
+|---|---|---|---|---|---|
+| 1.0.0 | 59.7 fps | 47.5 fps | 29.7 fps | 340 ms | 446 MiB |
+| 1.8.0 | 59.8 fps | 48.3 fps | 31.5 fps | 364 ms | 552 MiB |
+| 1.9.0 | 59.8 fps | 48.4 fps | 32.0 fps | 492 ms | 493 MiB |
+
+All 12 races of each run finished at 0.99-1.00x game speed with no crash and no out-of-memory relief. 1.8.0 against 0.4.3's code (07/12): 1% low 48.3 against 44.9 fps, 0.1% low 31.5 against 29.5 fps, frames over 33 ms 59 against 94. The runtime is built with a new profile taken on the console (1.9.0 Grand Prix, 09/12) and ThinLTO.
+
+Not run: Build on this PS5 with this release's placeholder, the builder packages on a clean Windows or Linux PC, an update through ProsperoStore.
 
 ### Known issues
 
