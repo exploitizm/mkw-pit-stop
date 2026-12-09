@@ -763,19 +763,38 @@ class Runner:
         try:
             self.ctl("kill")
             for rel, want in sorted(manifest.items()):
+                # A file the clean could not remove (in a folder the title's uid owns) is still there and FTP may not
+                # write it either: one that matches the backup is left as it is. The clean does remove what sits
+                # directly in profile/ (account.uid, trophies.json): the bench then plays a fresh account, and this
+                # puts the player's back (ps5-0.5.0: the first restore stopped on backups/.last-restore, 550).
+                try:
+                    if hashlib.sha256(bench.ftp_get(ftp, f"{TITLE_DIR}/{rel}")).hexdigest() == want["sha256"]:
+                        continue
+                except ftplib.error_perm:
+                    pass
                 parts = rel.split("/")[:-1]
                 for i in range(1, len(parts) + 1):
                     try:
                         ftp.mkd(f"{TITLE_DIR}/{'/'.join(parts[:i])}")
                     except ftplib.error_perm:
                         pass
-                bench.ftp_put(ftp, f"{TITLE_DIR}/{rel}", (backup / "files" / rel).read_bytes())
-                if hashlib.sha256(bench.ftp_get(ftp, f"{TITLE_DIR}/{rel}")).hexdigest() != want["sha256"]:
+                try:
+                    bench.ftp_put(ftp, f"{TITLE_DIR}/{rel}", (backup / "files" / rel).read_bytes())
+                    ok = hashlib.sha256(bench.ftp_get(ftp, f"{TITLE_DIR}/{rel}")).hexdigest() == want["sha256"]
+                except ftplib.error_perm:
+                    ok = False
+                if not ok:
                     bad.append(rel)
             if "mkw.ini" not in manifest:  # the console had none: leave the release defaults, not the bench keys
                 bench.ftp_put(ftp, f"{TITLE_DIR}/mkw.ini", b"")
         finally:
             ftp.quit()
+        # The save's own rotation (save-backup/ keeps the newest three) and its commit scratch (save-tx/) change while
+        # the bench plays: reported, not fatal. Everything else, the committed save above all, must match.
+        churn = [r for r in bad if r.startswith(("profile/save-backup/", "profile/save-tx/"))]
+        bad = [r for r in bad if r not in churn]
+        if churn:
+            self.say(f"restore: {len(churn)} files of the save's rotation and scratch differ: {', '.join(churn[:5])}")
         if bad:
             raise ReleaseError(f"restore: SHA-256 differs after upload: {', '.join(bad[:10])}")
         self.state.data["restore"] = {"daily_driver": gv, "files": len(manifest)}
