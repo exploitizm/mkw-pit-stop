@@ -1,7 +1,8 @@
 """Fork texture-heap and fixed-resolution patches: host destinations and original callees agree with the runtime.
 
 Optional checks validate every patch against a user's decrypted ExeFS and count all alloc/free branches. Run:
-MKW_TEST_EXEFS_180=/path/to/180/exefs MKW_TEST_EXEFS_190=/path/to/190/exefs uv run pytest tests/translator/test_fork_patches.py
+MKW_TEST_EXEFS_100=/path/to/100/exefs MKW_TEST_EXEFS_180=/path/to/180/exefs MKW_TEST_EXEFS_190=/path/to/190/exefs \\
+  uv run pytest tests/translator/test_fork_patches.py
 """
 
 import os
@@ -26,8 +27,12 @@ def version_fields(number):
     return {name: int(value, 16) for name, value in re.findall(r"\.(\w+)\s*=\s*(0x[0-9a-f]+)", row)}
 
 
+def table_path(number):
+    return ROOT / ("recomp/patches-mkw.txt" if number == 100 else f"recomp/patches-mkw-{number}.txt")
+
+
 def sites(number, group):
-    table = (ROOT / f"recomp/patches-mkw-{number}.txt").read_text()
+    table = table_path(number).read_text()
     return [
         tuple(int(x, 16) for x in row)
         for row in re.findall(rf"^site {group} main ([0-9a-f]+) ([0-9a-f]+) ([0-9a-f]+)", table, re.M)
@@ -39,7 +44,7 @@ def bl_target(pc, word):
     return pc + (((word & 0x3FFFFFF) ^ 0x2000000) - 0x2000000) * 4
 
 
-@pytest.mark.parametrize("number", [180, 190])
+@pytest.mark.parametrize("number", [100, 180, 190])
 def test_texheap_hosts_match_original_callees_and_patch_page(number):
     fields = version_fields(number)
     source = (ROOT / "runtime/core/boot/patches.c").read_text()
@@ -63,7 +68,7 @@ def test_texheap_hosts_match_original_callees_and_patch_page(number):
     )
 
 
-@pytest.mark.parametrize("number", [180, 190])
+@pytest.mark.parametrize("number", [100, 180, 190])
 def test_fixed_resolution_preserves_the_flags_register(number):
     rows = sites(number, "fixedres")
     assert len(rows) == 1
@@ -72,7 +77,7 @@ def test_fixed_resolution_preserves_the_flags_register(number):
     assert new == 0x52800009  # mov w9, #0
 
 
-@pytest.mark.parametrize("number", [180, 190])
+@pytest.mark.parametrize("number", [100, 180, 190])
 def test_decrypted_exefs_patches_and_complete_allocator_coverage(number):
     path = os.environ.get(f"MKW_TEST_EXEFS_{number}")
     if not path:
@@ -80,7 +85,7 @@ def test_decrypted_exefs_patches_and_complete_allocator_coverage(number):
     exefs = Path(path)
     assert detect(exefs).number == number
     mods = layout(exefs)
-    table = patches.load(ROOT / f"recomp/patches-mkw-{number}.txt", mods)
+    table = patches.load(table_path(number), mods)
     fields = version_fields(number)
     for name, base, _ in mods:
         mod = Module(name, exefs / name, base)
@@ -105,5 +110,5 @@ def test_decrypted_exefs_patches_and_complete_allocator_coverage(number):
             found = set(int(x) for x in offsets[targets == target])
             hooked = {pc for pc, old, _ in rows if bl_target(pc, old) == target}
             assert hooked <= found
-            # Reset has one internal free in both versions; all three allocations are external and hooked.
+            # Reset has one internal free in every version; all three allocations are external and hooked.
             assert len(found - hooked) == (1 if kind == "free" else 0)

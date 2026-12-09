@@ -235,3 +235,19 @@ site logichz main 15a114 b9000109 94cadb33   # str w9, [x8] (1/60) -> bl host_lo
 site logichz main 15a120 b9000509 d503201f   # str w9, [x8, #4] (1.0) -> nop
 site logichz main 15a168 b9000109 94cadb1e   # str w9, [x8] (1/60) -> bl host_logic_step (patch page + 0xde0)
 site logichz main 15a174 b9000509 d503201f   # str w9, [x8, #4] (1.0) -> nop
+
+# Event-driven texture-heap free/alloc tracking (MKW_TEXHEAP_HOOKS, default 0; core/diag/texheap_hooks.c), as in
+# 1.8.0: agl::TextureDataMgr::InitializeHeap (main+0x7ce69c) makes the compacting heap with main+0xccf34c; free and
+# alloc are main+0x4faa58 and main+0x1d497c. Their other direct callers stay unhooked as in 1.8.0: init's two in
+# main+0xccf0a4, and the heap reset's free (vtable slot 6, main+0xccfc34).
+set texheap MKW_TEXHEAP_HOOKS 0
+site texheap main 7ce800 941402d3 94b10968   # bl main+0xccf34c -> bl host_texheap_init (patch page + 0xda0)
+site texheap main 4fa66c 940000fb 94bc59d1   # bl main+0x4faa58 -> bl host_texheap_free (patch page + 0xdb0)
+site texheap main 1d45d0 940000eb 94c8f1fc   # bl main+0x1d497c -> bl host_texheap_alloc (patch page + 0xdc0)
+site texheap main 4f8fac 97f36e74 94bc5f85   # bl main+0x1d497c -> bl host_texheap_alloc (patch page + 0xdc0)
+site texheap main 4f92ec 97f36da4 94bc5eb5   # bl main+0x1d497c -> bl host_texheap_alloc (patch page + 0xdc0)
+
+# Fixed internal resolution (MKW_FIXED_RES, default 0): routes main+0x4a13c0 (1.8.0's main+0x370010, the same code)
+# into its built-in disabled path so dynamic scaling stays locked at 1.0x and render targets do not churn across tiers.
+set fixedres MKW_FIXED_RES 0
+site fixedres main 4a13c4 b9400009 52800009   # ldr w9, [x0] -> mov w9, #0

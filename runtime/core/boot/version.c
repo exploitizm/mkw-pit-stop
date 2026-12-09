@@ -76,6 +76,18 @@ static const RtVersion versions[] = {
         .ai_driver_thunk = 0x287a04,
         .com_level_set = 0x2a5570,
         .survival_checkpoint = 0x1aa9bd4,
+        // Fork hosts (1.0.0 ExeFS): agl::TextureDataMgr::InitializeHeap is main+0x7ce69c (its string), the pool wrapper
+        // main+0x7cebb0 returns to main+0x7ce7b4; init, its base constructor (main+0xccf478), free and alloc disassemble
+        // to 1.8.0's with the same fields (+1c18/+1c20, +1bc8/+1bd0, +1bd8, 0x48-byte descriptors, both magics); the
+        // reset and alloc wrapper sit in the same vtable slots (6, 8). RootHeap: main+0xcf3050; ExpHeap: main+0x86bcd4.
+        .texheap_init_fn = 0xccf34c,
+        .texheap_free_fn = 0x4faa58,
+        .texheap_alloc_fn = 0x1d497c,
+        .texheap_pool_lr = 0x7ce7b4,
+        .texheap_vt = 0x3262278,
+        .texheap_base_vt = 0x3262368,
+        .heap_roots = 0x33dcc80,
+        .expheap_vt = 0x325f4f8,
         .race_events = RACE_EVENTS(0x316e2a0, 0x3172538, 0x3177780, 0x316ac10, 0x316dfb0, 0x31697c0, 0x3169910,
                                    0x3174f08, 0x3176490, 0x316c268, 0x316f400, 0x316cf10, 0x3165fe0, 0x316e100),
         .sdk_name_pool = 0xb74c26,
