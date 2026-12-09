@@ -389,3 +389,16 @@ def test_no_publish_commands_in_script():
     src = (ROOT / "tools/ps5/release_verify.py").read_text()
     code = [line for line in src.splitlines() if "subprocess" in line or "self.run(" in line]
     assert not any("gh" in line.split() or "tag" in line for line in code)
+
+
+def test_accept_checks_baseline_only():
+    base = {"avg_fps": 59.7, "low_1pct_fps": 44.9, "low_01pct_fps": 29.5, "free_min_mib": 467, "largest_min_mib": 272}
+    m = dict(base, largest_min_mib=249, crashes=0, fatals=0, oom_reliefs=0, frames_over_500ms=0, game_speed_min=0.99)
+    m["cold_boot_ok"] = True
+    gate = rv.evaluate_gate(m, base)
+    assert gate["status"] == "FAIL"
+    ok = rv.accept_checks(gate, {"largest_min_mib": "variance"})
+    assert ok["status"] == "ACCEPTED" and rv.gate_ok(ok) and not ok["failures"]
+    assert any("accepted by the user: variance" in c["note"] for c in ok["checks"])
+    crash = rv.evaluate_gate(dict(m, crashes=1), base)
+    assert rv.accept_checks(crash, {"largest_min_mib": "variance"})["status"] == "FAIL"  # the crash still fails

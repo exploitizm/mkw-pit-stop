@@ -230,7 +230,22 @@ def evaluate_gate(metrics: dict, baseline: dict | None) -> dict:
 
 
 def gate_ok(gate: dict) -> bool:
-    return gate.get("status") in ("PASS", "NEW_BASELINE")
+    return gate.get("status") in ("PASS", "NEW_BASELINE", "ACCEPTED")
+
+
+def accept_checks(gate: dict, accepted: dict[str, str]) -> dict:
+    """The gate with the user's accepted baseline checks ({metric: reason}) passed and noted: ACCEPTED when nothing
+    else fails. Only a baseline comparison (GATE_METRICS) can be accepted, never a hard limit (crash, OOM ...)."""
+    if not accepted:
+        return gate
+    out = json.loads(json.dumps(gate))
+    for c in out["checks"]:
+        if not c["ok"] and c["metric"] in accepted:
+            c["ok"], c["note"] = True, f"accepted by the user: {accepted[c['metric']]}"
+    out["failures"] = [f for f in out["failures"] if f.split("=", 1)[0] not in accepted]
+    if gate["status"] == "FAIL" and not out["failures"]:
+        out["status"] = "ACCEPTED"
+    return out
 
 
 # ---- the bench log
@@ -464,6 +479,12 @@ def write_summary(
         "",
         scorecard(results, baselines),
         "",
+    ]
+    accepted = [(gv, m, why) for gv, r in results.items() for m, why in r.get("accepted", {}).items()]
+    if accepted:
+        lines += ["Checks the user accepted (--accept):", ""]
+        lines += [f"- {gv} `{m}`: {why}" for gv, m, why in accepted] + [""]
+    lines += [
         "## Staged artifacts",
         "",
         "| File | MiB | SHA-256 |",
@@ -833,6 +854,34 @@ class Runner:
         self.say(f"restore: {gv} on the console, {len(manifest)} files verified")
 
     # package
+    def rescore(self) -> None:
+        """The gate again from each benched version's saved logs, with the current parser and the user's --accept
+        (ps5-0.5.0: the speed check moved to racing only after the benches ran; 1.8.0's largest block accepted)."""
+        accepted: dict[str, dict[str, str]] = {}
+        for item in self.a.accept:
+            gv, _, metric = item.partition(":")
+            if metric not in GATE_METRICS:
+                raise ReleaseError(
+                    f"--accept {item}: only a baseline check can be accepted ({', '.join(GATE_METRICS)})"
+                )
+            if not self.a.accept_reason:
+                raise ReleaseError("--accept needs --accept-reason")
+            accepted.setdefault(gv, {})[metric] = self.a.accept_reason
+        baselines = load_baselines()
+        for gv in self.versions:
+            r = self.state.results.get(gv)
+            if not r or "ko" not in r.get("logs", {}):
+                self.say(f"rescore {gv}: no bench result")
+                continue
+            metrics = parse_bench_log(Path(r["logs"]["ko"]).read_text(errors="replace"), None)
+            metrics["cold_boot_ok"] = r["metrics"].get("cold_boot_ok")
+            metrics["crashes"] = max(metrics["crashes"], r["metrics"].get("crashes") or 0)
+            gate = accept_checks(evaluate_gate(metrics, baselines.get("versions", {}).get(gv)), accepted.get(gv, {}))
+            r.update(metrics=metrics, gate=gate, accepted=accepted.get(gv, {}))
+            (BENCH_OUT / self.version / gv / "result.json").write_text(json.dumps(r, indent=1) + "\n", encoding="utf-8")
+            self.say(f"rescore {gv}: {gate['status']} " + "; ".join(gate["failures"]))
+        self.state.save()
+
     def package(self) -> Path:
         results = {gv: self.state.results[gv] for gv in self.versions if gv in self.state.results}
         if not self.dry and (
@@ -919,12 +968,25 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     for gv in SUPPORTED:
         ap.add_argument(f"--dump-{short(gv)}", type=Path, metavar="PATH", help=f"Mario Kart World {gv} dump")
     ap.add_argument("--daily-driver", default=LATEST, choices=SUPPORTED, help="game version left on the console")
-    ap.add_argument("--stage", choices=STAGES + ("all",), default="all")
+    ap.add_argument(
+        "--stage",
+        choices=STAGES + ("all", "rescore"),
+        default="all",
+        help="rescore (offline): the gate again from each version's saved logs, with --accept",
+    )
     ap.add_argument("--dry-run", action="store_true", help="print the plan and commands, touch nothing")
     ap.add_argument(
         "--yes-console", action="store_true", help="the user agreed to the console being backed up and cleaned"
     )
     ap.add_argument("--rebench", action="store_true", help="bench game versions again that already have a result")
+    ap.add_argument(
+        "--accept",
+        action="append",
+        default=[],
+        metavar="GV:METRIC",
+        help="with --stage rescore: pass this baseline check (one of GATE_METRICS) as the user decided; needs --accept-reason",
+    )
+    ap.add_argument("--accept-reason", help="why the user accepted it (recorded in the result and the summary)")
     ap.add_argument("--pytest", choices=("ps5", "all"), default="ps5", help="tests/ps5 (default) or every test")
     ap.add_argument(
         "--update-baselines",
