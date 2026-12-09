@@ -243,6 +243,15 @@ static uint64_t ft_frame(uint64_t frame, uint64_t now, uint64_t d) {
         ft.t0 = now;
         return (uint64_t)rep;
     }
+    // The first frame after the PS5's Home, Control Center or a suspend (plat_life_resume_gen) spans the pause: not a
+    // frame of play. Left out, and the window's clock moved on by it, so neither the worst frame (10,882 ms in T-048's
+    // console run) nor the mean and 1% low count the time away.
+    static uint32_t ft_gen;
+    if (plat_life_resume_gen() != ft_gen) {
+        ft_gen = plat_life_resume_gen();
+        ft.t0 += d, summary_t0 += d;
+        return (uint64_t)rep;
+    }
     ft.frames++;
     ft.sum += d;
     uint64_t b = d / 250000ull;

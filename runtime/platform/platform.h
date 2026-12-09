@@ -274,6 +274,17 @@ static inline void *plat_casp(void *volatile *p, void *xchg, void *cmp) {
     return cmp;
 }
 
+// ---- the title's lifecycle (common.c holds the values; the PS5's ps5_lifecycle.c writes them, elsewhere they stay 0).
+// paused: the system has the screen and the pads (PS5 Home, Control Center, a suspend under way); the pads' threads
+// send nothing that belongs to a race and the hang watch does not count it. resume_gen: bumped after each pause or
+// clock gap ends, so a pacer or a timer that keeps a last time restarts from now instead of seeing one long frame.
+// One relaxed load each: hot paths may read them every frame.
+extern volatile int32_t plat_life_paused_v, plat_life_resume_gen_v;
+static inline int plat_life_paused(void) { return __atomic_load_n(&plat_life_paused_v, __ATOMIC_RELAXED); }
+static inline uint32_t plat_life_resume_gen(void) {
+    return (uint32_t)__atomic_load_n(&plat_life_resume_gen_v, __ATOMIC_RELAXED);
+}
+
 // ---- virtual memory: ranges reserved at fixed addresses below 2^39, their pages committed, decommitted and protected
 // at 4 KiB granularity.
 enum { PLAT_PROT_NONE, PLAT_PROT_READ, PLAT_PROT_RW };

@@ -47,23 +47,37 @@ static void tap_feed(void) {
     }
 }
 
+// A port that keeps failing (100 ms of errors: after a Rest Mode resume the system may have closed it) is opened again
+// with the same format; the mixer's ring is not touched, so the sound picks up where the game is.
+static void reopen(void) {
+    sceAudioOutClose(port);
+    int p = sceAudioOutOpen(USER_SYSTEM, PORT_MAIN, 0, GRAIN, RATE, channels == 8 ? FMT_S16_8CH : FMT_S16_STEREO);
+    rt_log("audio: PS5 AudioOut port reopened: %s 0x%08x", p >= 0 ? "ok" : "failed", (unsigned)p);
+    port = p;
+}
+
 static void *feed(void *arg) {
     (void)arg;
     int errors = 0;
     while (atomic_load_explicit(&running, memory_order_acquire)) {
         pull_fn(grain, GRAIN, channels, pull_user);
-        int rc = sceAudioOutOutput(port, grain);
+        int rc = port >= 0 ? sceAudioOutOutput(port, grain) : -1;
         tap_feed();   // after the port has the grain: the copy for the pads never delays it
-        if (rc >= 0) continue;
+        if (rc >= 0) {
+            if (errors) rt_log("audio: PS5 sound output back after %d failed grains", errors);
+            errors = 0;
+            continue;
+        }
         if (!errors++) rt_log("audio: PS5 sceAudioOutOutput failed 0x%08x", (unsigned)rc);
+        if (errors % 20 == 0) reopen();   // every 100 ms while it fails
         sceKernelUsleep(5000);
     }
-    sceAudioOutOutput(port, NULL);   // waits for what was queued
+    if (port >= 0) sceAudioOutOutput(port, NULL);   // waits for what was queued
     return NULL;
 }
 
 int ps5_audio_open(int out_ch, Ps5AudioPull pull, void *user) {
-    if (!pull || port >= 0) return 0;
+    if (!pull || atomic_load(&running)) return 0;
     int rc = sceAudioOutInit();
     if (rc < 0 && rc != (int)ALREADY_INIT) {
         rt_log("audio: PS5 sceAudioOutInit failed 0x%08x", (unsigned)rc);
@@ -94,10 +108,10 @@ int ps5_audio_open(int out_ch, Ps5AudioPull pull, void *user) {
 }
 
 void ps5_audio_close(void) {
-    if (port < 0) return;
+    if (!atomic_load(&running)) return;   // the port may be -1 after a reopen that failed: the thread still runs
     atomic_store_explicit(&running, 0, memory_order_release);
     pthread_join(thread, NULL);
-    sceAudioOutClose(port);
+    if (port >= 0) sceAudioOutClose(port);
     port = -1;
 }
 #endif

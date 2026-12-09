@@ -22,6 +22,7 @@
 #include "cfg.h"
 #include "hacks.h"
 #include "host.h"
+#include "platform/platform.h"
 #include "version.h"
 
 #define FRAME_FIXED 0x210                         // frame object: fixed interval, 0 = the game picks
@@ -76,6 +77,8 @@ static void speed_note(int interval) {
     uint64_t now = kern_now_ns(), at = rt_main_addr(rt_version()->game_clock);
     if (!at) return;
     uint32_t clock = *(const volatile uint32_t *)(uintptr_t)at;
+    static uint32_t gen;   // back from the PS5's Home or a suspend: a new window, the held game's pause is no slow motion
+    if (plat_life_resume_gen() != gen) gen = plat_life_resume_gen(), sp.t0 = 0;
     if (!sp.t0) {
         sp.t0 = now, sp.clock0 = clock, sp.interval = interval;
         return;
@@ -113,6 +116,13 @@ static void dyn_present(uint64_t display_ns, int interval) {
     if (!atomic_load_explicit(&dyn_floor, memory_order_relaxed)) {
         dyn_last = 0;
         return;
+    }
+    // back from the PS5's Home or a suspend (plat_life_resume_gen): the time away is no lateness to pay back
+    static uint32_t gen;
+    if (plat_life_resume_gen() != gen) {
+        gen = plat_life_resume_gen();
+        dyn_last = 0;
+        atomic_store_explicit(&dyn_acc, 0, memory_order_relaxed);
     }
     // the picture's time: its slot, or now when the frame came after it (the pacer then presents at once)
     uint64_t now = kern_now_ns(), t = display_ns > now ? display_ns : now;

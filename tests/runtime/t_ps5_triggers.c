@@ -17,6 +17,8 @@ static int failures;
 
 #include "platform.h"
 
+volatile int32_t plat_life_paused_v, plat_life_resume_gen_v;   // common.c's: the PS5 lifecycle's pause
+
 // ---- stubs
 static uint64_t s_now = 1000000000ull;
 static int s_race = 1, s_menu;
@@ -212,6 +214,17 @@ int main(void) {
     s_menu = 0;
     step(1);
     CHECK(mode_of(100, 1) != TE_OFF, "back in the race after Pit Stop");
+    // Home, the Control Center or a suspend (ps5_lifecycle.c's pause) mid-race: OFF at once, back after
+    step(5);
+    plat_life_paused_v = 1;
+    before = s_calls[100];
+    step(1);
+    CHECK(s_calls[100] == before + 1 && mode_of(100, 0) == TE_OFF && mode_of(100, 1) == TE_OFF, "paused: OFF at once");
+    step(50);
+    CHECK(s_calls[100] == before + 1, "paused: OFF repeated");
+    plat_life_paused_v = 0;
+    step(5);
+    CHECK(mode_of(100, 1) != TE_OFF, "back in the race after the pause");
     // out of the race: OFF
     s_race = 0;
     step(1);

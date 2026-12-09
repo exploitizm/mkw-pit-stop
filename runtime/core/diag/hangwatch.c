@@ -312,6 +312,7 @@ static void watch_main(void *arg) {
     enum { REPEAT_S = 30, MAX_REPORTS = 8 };
     int reported = 0;
     uint64_t next = limit, t0 = moved;
+    uint32_t gen = plat_life_resume_gen();
     prof_names_init();   // here, not at a report: it reads the symbol file and allocates
 #ifdef __PROSPERO__
     // Above every game and runtime thread (256 is the PS5's best; all others run at the process's 700 unless
@@ -336,7 +337,13 @@ static void watch_main(void *arg) {
                      (unsigned long long)f, fw, kw);
             hb_send(hb);
         }
-        if (f != last) {
+        // the system UI holds the game (PS5 Home, Control Center, a suspend: plat_life_paused) or just gave it back
+        // (a new resume generation): no presents then is the console's doing, not a hang; counted from now
+        uint32_t g = plat_life_resume_gen();
+        if (plat_life_paused() || g != gen) {
+            gen = g;
+            last = f, moved = now, reported = 0, next = limit;
+        } else if (f != last) {
             if (reported) rt_log("hang watch: presents resumed at frame %llu after %.1f s", (unsigned long long)f,
                                  (now - moved) / 1e9);
             last = f, moved = now, reported = 0, next = limit;

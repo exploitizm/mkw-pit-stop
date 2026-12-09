@@ -217,8 +217,9 @@ static void player_tick(int i, uint64_t now, int race) {
         pd->bad = 0, pd->have_last = 0, pd->hold = (Hold){0};
     }
     Eff l2, r2;
+    // paused: Home, the Control Center or a suspend has the pads (ps5_lifecycle.c): OFF, as in Pit Stop
     int active = mode_on && connected && !atomic_load_explicit(&stopping, memory_order_relaxed) &&
-                 (always || (race && !menu_is_open()));
+                 !plat_life_paused() && (always || (race && !menu_is_open()));
     model(&pd->hold, active, strength, (uint8_t)(f >> 16), (uint8_t)(f >> 8), (uint8_t)f, &l2, &r2);
     TeParam p;
     te_param(&p, l2, r2);

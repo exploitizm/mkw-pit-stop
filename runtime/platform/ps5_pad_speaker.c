@@ -129,9 +129,15 @@ static void speaker(void *arg) {
         rt_log("audio: pad speaker probe: 0.5 s at 880 Hz on %s", spk[0].port >= 0 ? "every open pad" : "no pad (none open)");
     }
     if (mode == 2) ps5_audio_tap_set(PS5_TAP_SPEAKER, &tap);
-    uint64_t scanned = plat_now_ns();
+    uint64_t scanned = plat_now_ns(), resumed = 0;
+    uint32_t gen = plat_life_resume_gen();
     for (;;) {
         uint64_t now = plat_now_ns();
+        if (plat_life_resume_gen() != gen) {   // back from Home or a suspend (ps5_lifecycle.c): ports the system
+            gen = plat_life_resume_gen();      // closed meanwhile are opened again
+            resumed = now, scanned = 0;
+            for (int p = 0; p < PAD_SLOTS; p++) spk[p].refused = 0, spk[p].errors = 0;
+        }
         if (now - scanned >= SCAN_NS) knobs(), scan(&slots), scanned = now;
         int any = 0;
         for (int p = 0; p < PAD_SLOTS; p++) any |= spk[p].port >= 0;
@@ -157,7 +163,7 @@ static void speaker(void *arg) {
             int rc = sceAudioOutOutput(s->port, out);   // blocks until the port has room: paces the thread
             if (rc >= 0) { s->errors = 0; continue; }
             if (++s->errors == 1) rt_log("audio: pad speaker of player %d: output failed 0x%08x", p + 1, (unsigned)rc);
-            if (s->errors >= 50) spk_close(p, "output keeps failing", rc), s->refused = 1;
+            if (s->errors >= 50) spk_close(p, "output keeps failing", rc), s->refused = now - resumed > 10000000000ull;
             else plat_sleep_ms(5);
         }
     }

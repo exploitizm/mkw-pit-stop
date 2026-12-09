@@ -6,6 +6,8 @@
 
 #include "platform.h"
 
+volatile int32_t plat_life_paused_v, plat_life_resume_gen_v;   // platform.h: plat_life_paused, plat_life_resume_gen
+
 // The present thread used this policy locally. Share it with image acquisition: millisecond Sleep overshoots by
 // several ms with TIMER_1MS=0 on Windows, while a shorter high-resolution guard can still wake after the deadline.
 // Keep twice the platform's expected late wake-up as margin; yield there rather than occupying a core with PAUSE.

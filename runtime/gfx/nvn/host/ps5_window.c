@@ -7,6 +7,7 @@
 
 #include "host.h"
 #include "platform/platform.h"
+#include "ps5_lifecycle.h"
 
 typedef struct {
     VkInstance instance;
@@ -153,6 +154,7 @@ VkSurfaceKHR wsys_surface(VkInstance instance) {
     // The mode is picked once: frame generation switched on later in the menu keeps this rate until a restart.
     rt_log("gfx: PS5 direct display %ux%u at %.3f Hz%s", selected.extent.width, selected.extent.height,
            selected.refresh_mhz / 1000.0, vk_fg_wanted() ? " (frame generation on: 120 Hz preferred)" : "");
+    ps5_lifecycle_start();   // Home, the Control Center and Rest Mode, from the first picture on (once)
     return selected.surface;   // gfx_present.c owns and destroys it from here
 }
 
