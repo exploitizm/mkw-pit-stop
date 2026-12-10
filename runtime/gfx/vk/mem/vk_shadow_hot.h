@@ -3,16 +3,16 @@
 //
 // Hot pools (MKW_SHADOW_HOT, default 1): a query protects the written pages again, so the CPU's next write faults and
 // the next query finds and protects the page once more. A pool written in at least 4 of its last 8 syncs is queried
-// without protecting ("peeks") for its next SHADOW_HOT_SYNCS syncs: its written pages are copied at every sync. Then one
-// normal query protects them again (the probe) and the history decides anew from nothing, so a pool written at every
-// sync pays 4 protecting syncs in every 36.
+// without protecting ("peeks") for its next SHADOW_HOT_SYNCS syncs: its written pages are copied at every sync. Then
+// one normal query protects them again (the probe) and the history decides anew from nothing, so a pool written at
+// every sync pays 4 protecting syncs in every 36.
 //
-// MKW_SHADOW_HOT_KEEP (default 0; "ab"): a probe that finds the pool written again makes it hot at once, so such a pool
-// pays 1 protecting sync in every 33. Why: T-060 (10/12/2026, 1.9.0, 2P): the game's 32 MiB CPU-uncached per-frame ring
-// (0x248616c000) took all 140,000 re-arms of its range from the shadow sync, and every re-arm made the game fault on
-// each ring page it wrote next: 38 write-watch faults a frame against 3 in 1P, 1.66 ms a frame of fault unprotects. A
-// probe that finds nothing written cools the pool exactly as before; what a sync copies is unchanged either way (a
-// peek reports every unprotected page written).
+// MKW_SHADOW_HOT_KEEP (default 0, on in the PS5 profile; "ab"): a probe that finds the pool written again makes it hot
+// at once, so such a pool pays 1 protecting sync in every 33. Why: T-060 (10/12/2026, 1.9.0, 2P): the game's 32 MiB
+// CPU-uncached per-frame ring (0x248616c000) took all 140,000 re-arms of its range from the shadow sync, and every
+// re-arm made the game fault on each ring page it wrote next: 38 write-watch faults a frame against 3 in 1P, 1.66 ms a
+// frame of fault unprotects. A probe that finds nothing written cools the pool exactly as before; what a sync copies is
+// unchanged either way (a peek reports every unprotected page written).
 #ifndef VK_SHADOW_HOT_H
 #define VK_SHADOW_HOT_H
 

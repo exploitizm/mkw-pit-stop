@@ -42,13 +42,13 @@
 // view, so every view drew with the last view's culling (a parked player 1 lost the crowd the far player 2 no longer
 // saw: i430-def against i430-qw, GTX 1050 Ti, 13.8 against 14.8 fps). Off before for +3.1 ms a frame on a Radeon 660M
 // (qw2j); the black cacti it seemed to add were a translator atomic, fixed in 9129803.
-// MKW_QORDER_FAST (default 0; "ab": in the B blocks): the same stream, made with less work on the submitting thread. A
-// recording's ops end where its copy's prefix says (nvn_handle_span_bytes, checked against its OP_END) instead of a walk
-// to OP_END at every handle_ops, which ran up to three times per handle; a part after the first is made from its mark
-// and the stream slice directly instead of through a buffer copied again (nvn_stream_handle2). Why: T-060 (10/12/2026,
-// 1.9.0, 2P): the render thread's one submit a frame spent 1.11 of its 2.23 ms in nvn_qorder_submit, on the frame's
-// critical path (780 MiB of ops ordered per 1,500 submits). tests/runtime/test_qorder_fast.py checks that both ways
-// make byte-identical streams, parts and held fills.
+// MKW_QORDER_FAST (default 0, on in the PS5 profile; "ab": in the B blocks): the same stream, made with less work on
+// the submitting thread. A recording's ops end where its copy's prefix says (nvn_handle_span_bytes, checked against its
+// OP_END) instead of a walk to OP_END at every handle_ops, which ran up to three times per handle; a part after the
+// first is made from its mark and the stream slice directly instead of through a buffer copied again
+// (nvn_stream_handle2). Why: T-060 (10/12/2026, 1.9.0, 2P): the render thread's one submit a frame spent 1.11 of its
+// 2.23 ms in nvn_qorder_submit, on the frame's critical path (780 MiB of ops ordered per 1,500 submits).
+// tests/runtime/test_qorder_fast.py checks that both ways make byte-identical streams, parts and held fills.
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -84,7 +84,8 @@ static int ep_pre;             // and its first submission's ops before its wait
 static const void *cut_queue;  // the queue whose ops are at cut
 static struct { uint8_t *b; size_t n, cap; const void *queue; } out;   // the episode's stream
 static uint64_t st_waits, st_unmet, st_episodes, st_held, st_forced, st_cpu, st_bytes;
-static uint64_t st_walked, st_fallback;   // ops walked to find a recording's end; MKW_QORDER_FAST prefixes that did not match
+// ops walked to find a recording's end; MKW_QORDER_FAST prefixes that did not match
+static uint64_t st_walked, st_fallback;
 static uint64_t st_ns[2], st_n[2];       // time in nvn_qorder_submit and its calls, MKW_QORDER_FAST off and on
 static int q_fast;                        // MKW_QORDER_FAST for the submission being ordered (qo held)
 
@@ -123,8 +124,9 @@ static int fast_mode(void) {
     static int m = -1;
     if (m < 0) {
         m = rt_knob("QORDER_FAST", "0");
-        if (m) rt_log("nvn: queue order with recording ends from their prefixes and parts without a copy%s (MKW_QORDER_FAST)",
-                      m == 2 ? " in the B blocks" : "");
+        if (m)
+            rt_log("nvn: queue order with recording ends from their prefixes and parts without a copy%s "
+                   "(MKW_QORDER_FAST)", m == 2 ? " in the B blocks" : "");
     }
     return m;
 }
@@ -425,7 +427,8 @@ static void log_line(void) {
            (unsigned long long)st_waits, (unsigned long long)st_unmet,
            (unsigned long long)st_episodes, (unsigned long long)st_held, (unsigned long long)st_forced,
            (unsigned long long)st_cpu, st_bytes / 1048576.0, (unsigned long long)st_walked,
-           (unsigned long long)st_fallback, st_n[0] ? st_ns[0] / 1e6 / (double)st_n[0] : 0.0, (unsigned long long)st_n[0],
+           (unsigned long long)st_fallback, st_n[0] ? st_ns[0] / 1e6 / (double)st_n[0] : 0.0,
+           (unsigned long long)st_n[0],
            st_n[1] ? st_ns[1] / 1e6 / (double)st_n[1] : 0.0, (unsigned long long)st_n[1]);
     st_waits = st_unmet = st_episodes = st_held = st_forced = st_cpu = st_bytes = 0;
     st_walked = st_fallback = st_ns[0] = st_ns[1] = st_n[0] = st_n[1] = 0;
