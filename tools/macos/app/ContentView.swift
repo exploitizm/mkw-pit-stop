@@ -53,7 +53,7 @@ struct ContentView: View {
                         .foregroundColor(PitTheme.textPrimary)
                     TelemetryPill(text: "PS5 • PPSA99193", color: PitTheme.amber)
                 }
-                Text("Universal macOS Builder • v0.4.3 • forked by VenezuelanBiggie24")
+                Text("Universal macOS Builder • v0.5.0 • forked by VenezuelanBiggie24")
                     .font(.system(size: 12))
                     .foregroundColor(PitTheme.textSecondary)
             }
@@ -721,7 +721,7 @@ struct GuideSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     guideStep("1. Install Placeholder on PS5",
-                              "Download mkw-pit-stop-0.4.3-ps5-placeholder-PPSA99193.zip from GitHub Releases and copy PPSA99193/ to /data/homebrew/ on your jailbroken PS5 (etaHEN/elfldr + kstuff + ShadowMountPlus 1.7 Beta 5+).")
+                              "Download mkw-pit-stop-0.5.0-ps5-placeholder-PPSA99193.zip from GitHub Releases and copy PPSA99193/ to /data/homebrew/ on your jailbroken PS5 (etaHEN/elfldr + kstuff + ShadowMountPlus 1.7 Beta 5+).")
                     guideStep("2. Open the Receiver Screen",
                               "Launch Mario Kart World: Pit Stop on the PS5. It shows 'Game files missing' and your Console IP (port 19913). To update an existing install later, hold L1 + R1 while launching the title.")
                     guideStep("3. Build & Send from Mac",

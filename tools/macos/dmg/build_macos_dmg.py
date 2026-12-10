@@ -8,13 +8,13 @@ dual-arch (arm64 + x86_64) Python 3.14, numpy/lz4/fonttools, conda-forge glslc +
 GUI app ("Mario Kart World Pit Stop.app"), then packages everything into a compressed .dmg.
 
 Prerequisites in build/macos-cache/ (built once):
-  - ps5-bundle/         extracted from ps5-0.4.3 Linux builder
+  - ps5-bundle/         extracted from ps5-0.5.0 Linux builder
   - ps5-native-tool     universal Mach-O binary compiled from PS5_Vulkan/tooling/native
   - zig-universal/      universal Zig 0.17.1 binary + shared lib/
   - blink               universal blink 1.1.0 binary (--disable-strace) + blink-src/LICENSE
   - linux-sysroot/      minimal Debian 11 amd64 glibc 2.31 lib64/*.so
 
-Usage: uv run tools/macos/dmg/build_macos_dmg.py [--version 0.4.3] [--stage-only]
+Usage: uv run tools/macos/dmg/build_macos_dmg.py [--version 0.5.0] [--stage-only]
 """
 
 from __future__ import annotations
@@ -257,10 +257,10 @@ def copy_sources(src_root: Path) -> None:
     (src_root / "FILES").write_text("".join(f"{f}\n" for f in files), encoding="utf-8")
 
 
-REL = "https://github.com/exploitizm/mkw-pit-stop/releases/download/ps5-0.4.3/"
+REL = "https://github.com/exploitizm/mkw-pit-stop/releases/download/ps5-0.5.0/"
 BOOTSTRAP_PINS = {
-    "bundle": (REL + "mkw-pit-stop-0.4.3-ps5-builder-linux-x86_64.tar.zst",
-               "9fbadfa067724d4b1d180c8f7030ac4c7364a6ce62f5447005fb2bf521ade8ed"),
+    "bundle": (REL + "mkw-pit-stop-0.5.0-ps5-builder-linux-x86_64.tar.zst",
+               "719c8a8044dea4f807b4d30c943c2a3d85d287432e19f680fa7fd4ce392b213a"),
     "vulkan": (REL + "ps5-vulkan-7f492b4c6f67.tar.gz",
                "10cc0386e203e054d98e7130ae1f04e9b1cc301627abdc561f8f539cfffb81cc"),
     "blink": ("https://github.com/jart/blink/archive/refs/tags/1.1.0.tar.gz",
@@ -637,7 +637,7 @@ def package_dmg(app_dir: Path, version: str) -> Path:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--version", default="0.4.3")
+    ap.add_argument("--version", default="0.5.0")
     ap.add_argument("--stage-only", action="store_true", help="Only stage setup/ toolchain and run dual-arch checks")
     ap.add_argument("--bundle", help="Use an already extracted ps5-bundle directory instead of downloading")
     ap.add_argument("--vulkan", help="Use an already extracted PS5_Vulkan source tree instead of downloading")
