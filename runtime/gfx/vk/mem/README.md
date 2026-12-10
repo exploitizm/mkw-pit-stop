@@ -9,6 +9,7 @@ submit's copies of constant blocks.
 | `vk_mem_back.c` | GPU storage of each pool: placed, imported, physical in chunks, lazy |
 | `vk_mem_gen.c` | Write generations per page (all writes, and the CPU's alone: a GPU write reported at its fence stamps only the first, so the mirror, which holds those bytes, skips it), write-watch snapshots and frozen regions |
 | `vk_mem_shadow.c` | Shadow copies of the CPU-visible pools, synced on their own thread as the replay touches them (`MKW_SHADOW_EARLY`) |
+| `vk_shadow_hot.h` | `MKW_SHADOW_HOT`'s per-pool rule (peek without protecting for 32 syncs once written in 4 of 8) and `MKW_SHADOW_HOT_KEEP` (default 0, `ab`: a probe that finds the pool written again keeps it hot, so a ring written every sync is re-armed once in 33 syncs instead of 4 in 36); pure, checked by `tests/runtime/test_shadow_hot.py` |
 | `vk_mem_shadow_nc.c` | The shadow's memory type: cached, and where the driver has no cached coherent type (ANV on Meteor Lake, #283) not coherent, with explicit flush and invalidate around the CPU's copies (`MKW_SHADOW_CACHED`) |
 | `vk_mem_wback.c` | GPU writes to shadowed pools: pending from recording and written back to game memory at their fence; `MKW_WB_ORDER`: a part that rewrites a page with its write-back pending waits on the GPU for that write-back |
 | `vk_mem_merge.c` | Byte-wise merge of the shadow in the ranges the GPU may write (`MKW_SHADOW_MERGE`): the CPU's bytes reach the GPU and the write-back does not overwrite them |

@@ -42,6 +42,13 @@
 // view, so every view drew with the last view's culling (a parked player 1 lost the crowd the far player 2 no longer
 // saw: i430-def against i430-qw, GTX 1050 Ti, 13.8 against 14.8 fps). Off before for +3.1 ms a frame on a Radeon 660M
 // (qw2j); the black cacti it seemed to add were a translator atomic, fixed in 9129803.
+// MKW_QORDER_FAST (default 0; "ab": in the B blocks): the same stream, made with less work on the submitting thread. A
+// recording's ops end where its copy's prefix says (nvn_handle_span_bytes, checked against its OP_END) instead of a walk
+// to OP_END at every handle_ops, which ran up to three times per handle; a part after the first is made from its mark
+// and the stream slice directly instead of through a buffer copied again (nvn_stream_handle2). Why: T-060 (10/12/2026,
+// 1.9.0, 2P): the render thread's one submit a frame spent 1.11 of its 2.23 ms in nvn_qorder_submit, on the frame's
+// critical path (780 MiB of ops ordered per 1,500 submits). tests/runtime/test_qorder_fast.py checks that both ways
+// make byte-identical streams, parts and held fills.
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -56,7 +63,8 @@
 #define RUNS_MAX 4
 #define SLOTS_MAX 64
 
-typedef struct Piece { struct Piece *next; size_t n; int slot; uint8_t ops[]; } Piece;   // a held submission's ops
+// a held submission's ops; ops aligned as an op's payload needs (after an int it sat 4 bytes off: UBSan, T-061)
+typedef struct Piece { struct Piece *next; size_t n; int slot; _Alignas(8) uint8_t ops[]; } Piece;
 // pos: head's wait not met, or (ready) the op to go on from: the queue gave the turn at a signal
 typedef struct { const void *queue; Piece *head, *tail; size_t pos; int ready; } Run;
 typedef struct { void *slot; int attached, decided; uint64_t h; } FeSlot;       // h 0: empty
@@ -76,6 +84,9 @@ static int ep_pre;             // and its first submission's ops before its wait
 static const void *cut_queue;  // the queue whose ops are at cut
 static struct { uint8_t *b; size_t n, cap; const void *queue; } out;   // the episode's stream
 static uint64_t st_waits, st_unmet, st_episodes, st_held, st_forced, st_cpu, st_bytes;
+static uint64_t st_walked, st_fallback;   // ops walked to find a recording's end; MKW_QORDER_FAST prefixes that did not match
+static uint64_t st_ns[2], st_n[2];       // time in nvn_qorder_submit and its calls, MKW_QORDER_FAST off and on
+static int q_fast;                        // MKW_QORDER_FAST for the submission being ordered (qo held)
 
 // MKW_QUEUE_WAITS=auto (the default stays 1): the order only while more than one view is drawn, a census otherwise. The
 // order is there for split screen (above); with one player it costs the frame on a 4-core CPU: Steam Deck, 24-kart
@@ -104,6 +115,16 @@ static int parts_mode(void) {
         m = rt_knob("QORDER_PARTS", "1");
         rt_log("nvn: each held submission gets its part of the queue order stream%s (MKW_QORDER_PARTS)",
                !m ? ": off, the first one gets it whole" : m == 2 ? " in the B blocks" : "");
+    }
+    return m;
+}
+
+static int fast_mode(void) {
+    static int m = -1;
+    if (m < 0) {
+        m = rt_knob("QORDER_FAST", "0");
+        if (m) rt_log("nvn: queue order with recording ends from their prefixes and parts without a copy%s (MKW_QORDER_FAST)",
+                      m == 2 ? " in the B blocks" : "");
     }
     return m;
 }
@@ -169,7 +190,13 @@ static const uint8_t *follow(const uint8_t *p, const uint8_t *end, int stop, con
 
 static Span handle_ops(uint64_t handle) {   // a recording's ops between its OP_BEGIN and OP_END
     const uint8_t *p = (const uint8_t *)nvn_op_next(nvn_op_first(handle)), *e = p;
-    while (op_at(e)->op != OP_END) e += op_at(e)->size;
+    if (q_fast) {   // (MKW_QORDER_FAST: where its copy's prefix puts the OP_END, if one is there)
+        uint64_t bytes = nvn_handle_span_bytes(handle);
+        const uint8_t *last = (const uint8_t *)(uintptr_t)handle + bytes - 8;
+        if (bytes >= 16 && last >= p && op_at(last)->op == OP_END && op_at(last)->size == 8) return (Span){p, last};
+        st_fallback++;
+    }
+    while (op_at(e)->op != OP_END) e += op_at(e)->size, st_walked++;
     return (Span){p, e};
 }
 
@@ -282,6 +309,10 @@ static void fill(FeSlot *s) {   // its content decided and its back-end slot kno
 // (cont) and names the queue whose ops are at cut.
 static uint64_t part_handle(size_t end) {
     if (!cut) return nvn_stream_handle(out.b, end);
+    if (q_fast) {   // (MKW_QORDER_FAST: the mark and the slice straight into the part, the same bytes)
+        struct { op_hdr h; p_queue q; } m = {{OP_QUEUE, sizeof m}, {(uintptr_t)cut_queue, 1}};
+        return nvn_stream_handle2((const uint8_t *)&m, sizeof m, out.b + cut, end - cut);
+    }
     static uint8_t *tmp;
     static size_t cap;
     struct { op_hdr h; p_queue q; } m = {{OP_QUEUE, sizeof m}, {(uintptr_t)cut_queue, 1}};
@@ -389,16 +420,23 @@ static void log_line(void) {
     if (++subs % 1500) return;
     rt_log("nvn: queue order in the last 1500 submits: %llu event waits, %llu not met in submit order (the census, "
            "MKW_QUEUE_WAITS=0); %llu episodes, %llu submissions held, %llu waits let go, %llu queues let on by the CPU, "
-           "%.1f MiB of ops ordered", (unsigned long long)st_waits, (unsigned long long)st_unmet,
+           "%.1f MiB of ops ordered; %llu ops walked to find recording ends (%llu prefixes not matching); ordering "
+           "%.3f ms a submit over %llu with MKW_QORDER_FAST off, %.3f ms over %llu on",
+           (unsigned long long)st_waits, (unsigned long long)st_unmet,
            (unsigned long long)st_episodes, (unsigned long long)st_held, (unsigned long long)st_forced,
-           (unsigned long long)st_cpu, st_bytes / 1048576.0);
+           (unsigned long long)st_cpu, st_bytes / 1048576.0, (unsigned long long)st_walked,
+           (unsigned long long)st_fallback, st_n[0] ? st_ns[0] / 1e6 / (double)st_n[0] : 0.0, (unsigned long long)st_n[0],
+           st_n[1] ? st_ns[1] / 1e6 / (double)st_n[1] : 0.0, (unsigned long long)st_n[1]);
     st_waits = st_unmet = st_episodes = st_held = st_forced = st_cpu = st_bytes = 0;
+    st_walked = st_fallback = st_ns[0] = st_ns[1] = st_n[0] = st_n[1] = 0;
 }
 
 int nvn_qorder_submit(const void *queue, const uint64_t *handles, int n, void **fe, uint64_t *pre, int *pre_waits) {
-    int m = mode(), held = 0;
+    int m = mode(), held = 0, fm = fast_mode();
     *pre = 0, *pre_waits = 0;
     plat_mutex_lock(&qo);
+    uint64_t t0 = plat_now_ns();
+    q_fast = RT_KNOB_ON(fm);
     log_line();
     // Never change auto's choice during an open episode: finish its held work in order first.
     static int auto_order = 1;
@@ -463,6 +501,7 @@ int nvn_qorder_submit(const void *queue, const uint64_t *handles, int n, void **
             if (!nruns) close_episode();
         }
     }
+    st_ns[q_fast] += plat_now_ns() - t0, st_n[q_fast]++;
     plat_mutex_unlock(&qo);
     return held;
 }

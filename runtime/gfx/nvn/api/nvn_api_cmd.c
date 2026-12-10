@@ -1362,12 +1362,14 @@ uint64_t nvn_submit_count(void) { return __atomic_load_n(&nsubmits, __ATOMIC_REL
 // the first for an earlier held submission, carry the same number, and that earlier one's replay freed the second
 // before its own replay read it (PS5 qp-ab-20261117-135512: "corrupt command record ... op 24 size 0" at the first B
 // block). One submission later, the replay of whatever comes after them frees them.
-uint64_t nvn_stream_handle(const uint8_t *ops, size_t n) {
+uint64_t nvn_stream_handle2(const uint8_t *a, size_t na, const uint8_t *b, size_t nb) {
+    size_t n = na + nb;
     copy_prefix *pf = malloc(sizeof *pf + n + 16);
     if (!pf) rt_fatal("nvn: out of memory (queue order stream, %zu bytes)", n);
     uint8_t *p = (uint8_t *)(pf + 1);
     put_hdr(p, OP_BEGIN, 8);
-    memcpy(p + 8, ops, n);
+    if (na) memcpy(p + 8, a, na);
+    if (nb) memcpy(p + 8 + na, b, nb);
     put_hdr(p + 8 + n, OP_END, 8);
     int fast = copy_fast_on();
     live_shard_t *ls = &live_shards[live_shard_idx((uintptr_t)p)];
@@ -1380,6 +1382,13 @@ uint64_t nvn_stream_handle(const uint8_t *ops, size_t n) {
     if (!fast) cl_unlock(0);
     return (uintptr_t)p;
 }
+
+uint64_t nvn_stream_handle(const uint8_t *ops, size_t n) { return nvn_stream_handle2(ops, n, NULL, 0); }
+
+// The bytes of a handle's copy, OP_BEGIN to OP_END, from its prefix without a lock (nvn_qorder.c MKW_QORDER_FAST): a
+// recording's copy (flatten_recording), its clone (nvn_submit_prepare_async) and a stream handle all sit just past a
+// copy_prefix whose bytes says so, and the caller submits the handle, so it is live.
+uint64_t nvn_handle_span_bytes(uint64_t handle) { return ((const copy_prefix *)(uintptr_t)handle - 1)->bytes; }
 
 uint64_t nvn_stream_kept_until(uint64_t handle) {   // (--probe-nvn)
     int fast = copy_fast_on();

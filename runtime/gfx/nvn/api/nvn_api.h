@@ -101,6 +101,8 @@ int nvn_qorder_submit(const void *queue, const uint64_t *handles, int n, void **
 void nvn_qorder_attach(void *fe, void *slot);
 void nvn_qorder_views(int views);   // replay: shadow-map runs, MKW_QUEUE_WAITS=auto
 uint64_t nvn_stream_handle(const uint8_t *ops, size_t n);   // nvn_api_cmd.c: a replay-only recording of these ops
+uint64_t nvn_stream_handle2(const uint8_t *a, size_t na, const uint8_t *b, size_t nb);   // of [a, a+na) then [b, b+nb)
+uint64_t nvn_handle_span_bytes(uint64_t handle);   // nvn_api_cmd.c: a handle's bytes, OP_BEGIN to OP_END, no lock
 // The submit number whose replay frees a stream handle: past every submission made so far (nvn_api_cmd.c).
 uint64_t nvn_stream_kept_until(uint64_t handle);
 typedef struct { uint64_t type, addr; } p_report_counter;  // OP_REPORT_COUNTER: NVNcounterType, NVNcounterData address

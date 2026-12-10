@@ -11,6 +11,7 @@
 #include "vk.h"
 #include "vk_exec.h"
 #include "vk_mem_internal.h"
+#include "vk_shadow_hot.h"
 #include "platform/platform.h"
 
 // ---------------------------------------------------------------- shadow storage
@@ -314,30 +315,33 @@ static void shadow_newer_runs(PoolRec *r, int tracked) {
 // shadow_lock held: a captured run of r into the shadow (vk_mem_capture.c).
 void shadow_apply_run(PoolRec *r, uint64_t a, uint64_t b, const uint8_t *src) { shadow_copy(r, a, b, 0, src); }
 
-// Hot pools (MKW_SHADOW_HOT, default 1; "ab" in the B blocks): a query protects the written pages again, so the CPU's
-// next write faults and the next query finds and protects the page once more, ~2 us a page on the replay (rt-x4: 790
-// written pages and 1.7 ms of queries a frame) plus the game's fault. A pool written in at least 4 of its last 8 syncs
-// is queried without protecting for its next 32: its written pages are copied at every sync. Then one normal query
-// protects them again and the history decides anew. Race: -3.6 % (rt-x6) and -1.3 % (rt-x7) per frame.
-#define HOT_SYNCS 32
+// Hot pools (MKW_SHADOW_HOT, default 1; "ab" in the B blocks) and MKW_SHADOW_HOT_KEEP: the rule is vk_shadow_hot.h's.
+// MKW_SHADOW_HOT alone: race -3.6 % (rt-x6) and -1.3 % (rt-x7) per frame (rt-x4: 790 written pages and 1.7 ms of
+// queries a frame without it).
 int hot_mode = -1;
-static uint64_t s_hot_syncs, s_hot_pages;   // gen_lock
+static int hot_keep = -1;   // MKW_SHADOW_HOT_KEEP
+static uint64_t s_hot_syncs, s_hot_pages, s_hot_kept;   // gen_lock
 
 // gen_lock held: stamps the written pages of the pools, tracked[i] for each.
 void shadow_query_pools(PoolRec **rs, uint8_t *tracked, int n, int hot_on) {
+    if (hot_keep < 0) {
+        hot_keep = rt_knob("SHADOW_HOT_KEEP", "0");
+        if (hot_keep)
+            rt_log("mem: hot shadow pools stay hot while their probe finds them written%s (MKW_SHADOW_HOT_KEEP)",
+                   hot_keep == 2 ? " in the B blocks" : "");
+    }
+    int keep = RT_KNOB_ON(hot_keep);
     for (int i = 0; i < n; i++) {
         PoolRec *r = rs[i];
         uint64_t p0 = ww_pages;
-        ww_peek = hot_on && r->shot;
+        int peek = shadow_hot_peeks(r->shot, hot_on), probe = r->sprobe;
+        ww_peek = peek;
         tracked[i] = (uint8_t)shadow_query(r->import_lo, r->import_hi, ++gen_now);
         int found = ww_pages != p0;
-        if (ww_peek) {
-            r->shot--, s_hot_syncs++, s_hot_pages += ww_pages - p0;
-            ww_peek = 0;
-            continue;
-        }
-        r->shist = (uint8_t)(r->shist << 1 | found);
-        if (hot_on && __builtin_popcount(r->shist) >= 4) r->shot = HOT_SYNCS, r->shist = 0;
+        ww_peek = 0;
+        if (peek) s_hot_syncs++, s_hot_pages += ww_pages - p0;
+        shadow_hot_after(&r->shist, &r->shot, &r->sprobe, peek, found, hot_on, keep);
+        if (probe && !peek && keep && r->shot == SHADOW_HOT_SYNCS) s_hot_kept++;
     }
 }
 
@@ -578,9 +582,10 @@ void shadow_log(uint64_t frame) {
     s_base_bytes = 0;
     if (hot_mode > 0) {
         gen_lock_x();
-        rt_log("mem: hot shadow pools since the last line: %llu syncs without protecting, %llu written pages copied",
-               (unsigned long long)s_hot_syncs, (unsigned long long)s_hot_pages);
-        s_hot_syncs = s_hot_pages = 0;
+        rt_log("mem: hot shadow pools since the last line: %llu syncs without protecting, %llu written pages copied, "
+               "%llu kept hot by their probe (MKW_SHADOW_HOT_KEEP)",
+               (unsigned long long)s_hot_syncs, (unsigned long long)s_hot_pages, (unsigned long long)s_hot_kept);
+        s_hot_syncs = s_hot_pages = s_hot_kept = 0;
         plat_mutex_unlock(&gen_lock);
     }
     plat_mutex_unlock(&shadow_lock);
@@ -649,6 +654,7 @@ uint64_t shadow_trim(uint64_t bytes) {
         r->ssub = 0;
         r->shot = 0;
         r->shist = 0;
+        r->sprobe = 0;
         s_live_n--;
         s_live_bytes -= (int64_t)n;
         freed += n;

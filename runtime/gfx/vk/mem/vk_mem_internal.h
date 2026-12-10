@@ -66,6 +66,7 @@ typedef struct PoolRec {
     uint64_t sfence;                   // touch_lock: the submission recording when it went on the early list
     uint8_t shist;                     // gen_lock: one bit per shadow sync of the last 8, set when the CPU had written it
     uint8_t shot;                      // gen_lock: syncs left that query it without protecting again (MKW_SHADOW_HOT)
+    uint8_t sprobe;                    // gen_lock: its next normal query is the probe after a hot window (vk_shadow_hot.h)
     uint64_t touch_sub;                // shadow_lock: the submit number of the last sync that had it touched
     uint64_t cap_from;                 // gen_lock: the first submit captured for it (UINT64_MAX: none yet)
     uint32_t cgen;                     // gen_lock: every page stamped up to this generation is captured
