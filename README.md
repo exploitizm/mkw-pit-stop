@@ -41,16 +41,32 @@ Adrià's static recompilation of *Mario Kart World* (Nintendo Switch 2, versions
 ## PS5 features
 
 **Performance and display**
-- **60 fps by default** (~59 fps in a Grand Prix), no frame generation needed; a 30 fps mode is one setting away.
+- **Game versions 1.9.0, 1.8.0 and 1.0.0**, all three benchmarked on a base PS5 for each release.
+- **60 fps by default:** 59.7-59.8 fps average, 47.5-48.4 fps 1% lows over two Knockout Tour rallies in a row at a
+  fixed 1080p, no frame generation ([numbers](#performance)). A 30 fps mode is one setting away.
 - **Dynamic frame rate:** when a frame runs long, the game catches up, so races stay at real-time speed.
 - Optional **frame generation**, with a 120 Hz display mode where the TV supports it.
-- **Memory management for the PS5's shared 12 GiB:** idle game memory is compressed and unused textures are
-  dropped first, so long races and Knockout Tours keep going.
+- **Memory management for the PS5's shared 12 GiB:** idle game memory is compressed, the game's freed texture memory
+  is given back as it frees it, streamed terrain tiles the game moved away from are unbound (about 90% less
+  page-table use), and a best-fit allocator keeps the largest free area large. Two rallies in a row kept 446-552 MiB
+  free with no out-of-memory relief on any version.
+- **Quick, crash-safe saves:** a save writes only the files that changed (under 1 s each), and an interrupted one is
+  rolled back at the next start.
+- **Home and Control Center:** the game pauses while the PS5's menus are open (rumble, triggers and light bar
+  released) and picks up at full speed when you come back.
 
 **Controls and sound**
 - Up to **4 DualSense controllers**, one per signed-in PS5 user (guest users work).
-- **PlayStation button prompts**, **HD rumble** with adjustable strength, and the light bar shows each player's number.
-- **Live button remapping** from the overlay; the console's language is used by default.
+- **PlayStation button prompts** and **live button remapping** from the overlay; the console's language is used by
+  default.
+- **DualSense haptics** for players 1-4, with adjustable strength and an optional texture from the game's sound;
+  the **controller speaker** can play Pit Stop's chimes or the TV sound (off by default).
+- **Adaptive triggers:** a click on a hop and drift tension on R2, an item click on L2, with a strength slider; relaxed
+  in menus and in Pit Stop.
+- **Motion controls:** the DualSense's gyro feeds the game's own tilt steering and motion tricks for players 1-4,
+  plus an optional **gyro steering** mode for races with sensitivity and dead zone sliders.
+- **Dynamic light bar:** with one player it shows the drift's charge (cyan blue, orange, purple), a flash on release
+  and on hits, and gold while an item is held behind; in split screen each pad keeps its player's colour.
 - **Stereo or 5.1 surround** sound.
 
 **Multiplayer**
@@ -64,8 +80,16 @@ Adrià's static recompilation of *Mario Kart World* (Nintendo Switch 2, versions
 
 **Pit Stop overlay**
 - **Options + touchpad click** opens a controller-first settings menu on any screen.
-- Quick volume, vibration and **performance HUD** rows, every settings category, unlock-all hacks, and pages added by
-  mods.
+- Quick volume, vibration and **performance HUD** rows: Off, FPS, Full, or **Compact**, a small top-right panel for
+  the TV with the frame rate, 1% / 0.1% lows, a graph of the last 120 frame times, the resolution (fixed or dynamic)
+  and the PS5's free memory.
+- **Mods:** turn installed RomFS mods on and off and set their order, or browse, search and install mods from
+  GameBanana on the console; mods that patch code are flagged as not loadable here.
+- **Save Backups:** back up your save to a `.zip` (the same format as the PC start screen's backups) and restore one
+  at the next start; the save it replaces is kept as a backup first.
+- **Trophies:** 18 Pit Stop trophies with a viewer page. A trophy shows the PS5's own trophy banner while the optional
+  companion payload runs (`tools/ps5/trophy_companion.py`), a plain system notice otherwise.
+- Every settings category, unlock-all hacks, and pages added by mods.
 
 **Install and update**
 - **Build on the PS5 itself**, no PC needed, or on a Windows or Linux PC that sends the game over the network.
@@ -76,7 +100,11 @@ Adrià's static recompilation of *Mario Kart World* (Nintendo Switch 2, versions
 
 ## Known issues
 
-- **Very long sessions** can still run short of memory: several Knockout Tours in a row are not tested.
+- **Very long sessions:** two Knockout Tour rallies in a row run with no out-of-memory relief on all three versions,
+  but longer sessions are not soak-tested. Free memory can still dip in a second rally without a crash (one 1.9.0 run
+  went down to 109 MiB free, its rerun to 493 MiB).
+- **4K at 30 fps** runs short of memory in a second rally; **1440p** runs like 1080p.
+- **Rest Mode** during play is untested; Home and the Control Center pause and resume cleanly.
 - **Split screen with 3-4 players** is heavy: frames take ~43 ms. With the dynamic frame rate the race keeps its speed
   at a lower frame rate; it has not been measured there yet.
 - **Online play** has been tested only on one machine so far (loopback), not between homes over the internet.
@@ -91,7 +119,7 @@ The full list, with what was measured and tried, is in the [PS5 roadmap](docs/ps
 
 | | |
 |---|---|
-| **Your game dump** | *Mario Kart World* **1.9.0**, **1.8.0** (console-tested) or 1.0.0, from your own Switch 2, decrypted: `exefs/` + `romfs/` folders, or a `.nup` file. A console dump with the 1.8.0 update in `updates/917504/` works as it is. |
+| **Your game dump** | *Mario Kart World* **1.9.0**, **1.8.0** or **1.0.0** (all console-tested), from your own Switch 2, decrypted: `exefs/` + `romfs/` folders, or a `.nup` file. A console dump with the 1.8.0 update in `updates/917504/` works as it is. |
 | **A jailbroken PS5** | A payload loader (`etaHEN` or `elfldr`), `kstuff`, and **ShadowMountPlus 1.7 Beta 5** or newer. Firmware support follows your jailbreak ([details](docs/ps5/ps5.md)). |
 | **A way to copy files** | An FTP client (FileZilla, WinSCP) with an FTP server on the PS5, or an **exFAT** USB drive. |
 | **A PC** *(optional)* | Only if you build on a PC: Windows 10/11 64-bit, or Linux x86-64 / WSL2, about **30 GB** free, on the same network as the PS5. The builders bring their own Python, zig and glslc. |
@@ -224,7 +252,8 @@ Press **Options + touchpad click** (or **F1** on PC) on any screen ([design note
 
 - **Quick rows:** Master volume (0-100%), Vibration strength (0-300%), Performance HUD (Off, FPS, Compact, Full).
 - **All settings:** Display, Graphics, Controls (live button remapping), Audio, General, Advanced, Multiplayer, and
-  **Hacks** (dynamic frame rate, unlock all drivers, vehicles, stickers and the Special Cup). Mods can add pages.
+  **Hacks** (dynamic frame rate, unlock all drivers, vehicles, stickers and the Special Cup), then **Mods**
+  (installed mods and GameBanana), **Save Backups** and **Trophies**. Mods can add pages.
 - Changes save automatically to `mkw.ini` in the title folder.
 
 ## Troubleshooting
@@ -241,24 +270,41 @@ More cases in [docs/ps5/installation.md](docs/ps5/installation.md#when-something
 
 ## Performance
 
-Base PS5, game 1.8.0, Grand Prix benchmark (`tools/ps5/bench.py`, 210 s of racing, 1080p, frame generation off):
+Base PS5, the release benchmark (`tools/ps5/release_verify.py`): two Knockout Tour rallies in a row, fixed 1080p,
+60 fps, frame generation off, warm shader cache. One run per version, ps5-0.5.0 (10/12/2026):
 
-| Build | Average | 1% low | Notes |
-|---|---|---|---|
-| **`main` after PR #65** (03/12/2026) | **16.9 ms (59.3-59.4 fps)** | **43.8-45.1 fps** | Runtime PGO + ThinLTO, texture heap fixes; two runs |
-| `main` 30/11/2026 | 16.8 ms (59.5-59.6 fps) | 43.1-43.8 fps | Three runs, race speed 0.97x |
-| 0.3.0 code (24/11/2026) | 17.0 ms (58.8 fps) | 43.1 fps | Race speed 0.98x |
+| Game | Average | 1% low | 0.1% low | Lowest free memory | Out-of-memory reliefs / crashes |
+|---|---:|---:|---:|---:|---:|
+| **1.9.0** | 59.8 fps | 48.4 fps | 32.0 fps | 493 MiB | 0 / 0 |
+| **1.8.0** | 59.8 fps | 48.3 fps | 31.5 fps | 552 MiB | 0 / 0 |
+| **1.0.0** | 59.7 fps | 47.5 fps | 29.7 fps | 446 MiB | 0 / 0 |
+
+Two rallies on 1.8.0 on 06/12/2026, before the memory work above and with the same settings: 59.3 fps average,
+37.4 fps 1% low, 23.7 fps 0.1% low, 42 MiB free at the lowest, 51 frames over 50 ms (now 20-34).
+
+Other resolutions (1.8.0, two rallies, 08/12/2026, an earlier build): fixed **1440p** at 60 fps 59.6 fps average,
+43.7 fps 1% low, 447 MiB free, no relief: the race is CPU-bound, as at 1080p. Fixed **4K** at 30 fps 30.1 fps
+average, 28.1 fps 1% low, but memory ran short in the second rally (4 out-of-memory reliefs).
 
 **Split screen** (24/11/2026, held at 30 fps, before the dynamic frame rate): 2 players 30.0 fps at full speed,
 3 players 23.3 fps (0.78x), 4 players 22.7 fps (0.75x). With the dynamic frame rate (27/11/2026): 1 player 57.6 fps
 and 2 players 45.4 fps, both at full speed.
 
-About 2% of race frames take over 20 ms, where a course streams in new textures; they set the 1% low. What was
-measured and what is left: [roadmap](docs/ps5/roadmap.md), [frame rate notes](docs/ps5/ps5.md#frame-rate). PC
-numbers: [docs/project/performance.md](docs/project/performance.md).
+What was measured and what is left: [roadmap](docs/ps5/roadmap.md), [frame rate notes](docs/ps5/ps5.md#frame-rate),
+release gate and baselines: [release plan](docs/ps5/release-plan.md). PC numbers:
+[docs/project/performance.md](docs/project/performance.md).
 
 <details>
 <summary>Full benchmark history</summary>
+
+Earlier numbers come from the Grand Prix benchmark (`tools/ps5/bench.py`, game 1.8.0, 210 s of racing, 1080p, frame
+generation off), which is lighter than two Knockout rallies:
+
+| Build | Average | 1% low | Notes |
+|---|---|---|---|
+| `main` after PR #65 (03/12/2026) | 16.9 ms (59.3-59.4 fps) | 43.8-45.1 fps | Runtime PGO + ThinLTO, texture heap fixes; two runs |
+| `main` 30/11/2026 | 16.8 ms (59.5-59.6 fps) | 43.1-43.8 fps | Three runs, race speed 0.97x |
+| 0.3.0 code (24/11/2026) | 17.0 ms (58.8 fps) | 43.1 fps | Race speed 0.98x |
 
 | Date | Frame rate setting | Average frame time | Typical frame | 1% low | Race speed |
 |---|---|---|---|---|---|

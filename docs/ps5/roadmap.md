@@ -5,7 +5,26 @@ added (On the PS5, stability and memory, multiplayer). Upstream's own list now l
 [roadmap.toml](../project/roadmap.toml), generated into [roadmap.md](../project/roadmap.md).
 
 What is being worked on, in order of priority: nothing may hang the GPU, then the picture as on the console (menus
-before races), then the frame rate, then the player's side. Updated 17/11/2026.
+before races), then the frame rate, then the player's side. Updated 17/11/2026; the state on 10/12/2026 is in
+[Where it stands](#where-it-stands-10122026).
+
+## Where it stands (10/12/2026)
+
+The sections below are the log of how the port got here; some of their "for now" lines are older than this summary.
+
+- **60 fps is the PS5's default** (since 20/11/2026), with the dynamic frame rate keeping races at full speed. The
+  release benchmark (two Knockout Tour rallies in a row, fixed 1080p, frame generation off, one run per version,
+  ps5-0.5.0): 1.9.0 59.8 / 48.4 / 32.0 fps (average, 1% low, 0.1% low), 1.8.0 59.8 / 48.3 / 31.5, 1.0.0
+  59.7 / 47.5 / 29.7; lowest free memory 446-552 MiB, no out-of-memory relief or crash. The same two rallies on 1.8.0
+  on 06/12/2026 gave 59.3 / 37.4 / 23.7 with 42 MiB free at the lowest. Baselines: `docs/ps5/release-baselines.json`.
+- **Memory**: the texture heap's freed units given back by hooks (`MKW_TEXHEAP_HOOKS`), stale sparse layers unbound
+  (`MKW_SPARSE_STALE`: page-table units -238 -> -27 a minute on the CPU, -229 -> -15 on the GPU), best-fit direct
+  memory and the governor emptying whole blocks when the largest area is small (`MKW_DMEM_BESTFIT`, `MKW_GOV_FRAG`).
+- **Open**: sessions longer than two rallies are not soak-tested; free memory can still dip in a second rally (one
+  1.9.0 run: 109 MiB free, largest area 3 MiB, no crash; its rerun 493 / 89 MiB), cause not yet traced. Fixed 4K at
+  30 fps runs short in the second rally (4 out-of-memory reliefs, 08/12/2026); fixed 1440p runs like 1080p. Rest Mode
+  during play is untested (the title gets no suspend notices; Home and the Control Center are verified). The items of
+  sections 2, 3 and 7 still apply.
 
 ## 1. 60 fps in races: the serial frame
 
@@ -66,8 +85,8 @@ Radeon 660M APU (Ryzen 5 7535HS), Linux, 720p internal resolution.
 A race frame takes ~24 ms on the console (15/11/2026): GPU ~7 ms and replay ~14 ms run beside the game, so the game's
 own threads are the critical path (~72 ms a frame of CPU among them, measured with `MKW_PROFILE_FN`; docs/ps5/ps5.md).
 
-For now the PS5 runs races at 30 fps by default (its device profile; docs/ps5/ps5.md, "Frame rate"): it holds 33.3 ms with
-the race at full speed on a busier course. The items below are what 60, heavier courses and split screen still need.
+Until 20/11/2026 the PS5 ran races at 30 fps by default (its device profile; docs/ps5/ps5.md, "Frame rate"); it runs
+60 now (see [Where it stands](#where-it-stands-10122026)). The items below are what got it there, in the order done.
 
 - **Done: the synchronization calls' own cost.** `MKW_SVC_STATS` (15/11/2026, a race): ~590 yields a frame
   (`nn::os::YieldThread`, the job system's spin loops at `main+0x4520` and `main+0x5660`) at 8.3 us each, 4.9 ms a frame;
@@ -342,6 +361,7 @@ screen by screen against the console.
 - Updates (issue #19): each version is a different executable, so the recompilation (function list, patches, the
   runtime's addresses) is redone for it; the game cannot be shared, so this needs someone who owns that version to run
   the tools on their own dump and contribute the result.
+- 1.9.0 (08/12/2026): supported and benchmarked on the console like 1.8.0 and 1.0.0 (Where it stands, above).
 - 1.8.0 (11/11/2026): recognised by the setup (`recomp/versions.py`), its own patch table
   (`recomp/patches-mkw-180.txt`: spin waits, zstd, output size and every set of 1.0.0 — aspect, vertplus (the tall
   Window's race FOV), shadow, seed and LAN play) and runtime row (`runtime/core/boot/version.c`: frame update and game

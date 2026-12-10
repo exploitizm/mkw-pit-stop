@@ -134,6 +134,19 @@ cells from Controls.
   ([runtime/trophies](../../runtime/trophies/README.md), [mkw_trophies.c](../../runtime/core/boot/mkw_trophies.c),
   [pit_trophies.cpp](../../runtime/ui/menu/pit_trophies.cpp)).
 
+## Mods
+
+All settings → **Mods** (PS5 and desktop) has two parts ([pit_gb.cpp](../../runtime/ui/menu/pit_gb.cpp), worker and
+checks in [runtime/gamebanana](../../runtime/gamebanana/README.md)):
+
+- **Installed:** every folder of `<game>/mods`, on or off, loaded earlier or later, deleted behind a confirmation;
+  works offline. A change rewrites `MKW_MODS` and asks for a restart.
+- **Browse GameBanana:** Mario Kart World's mods on GameBanana, searched with the page's own keyboard, sorted by
+  downloads, date or likes, and installed with live progress. On the PS5 it goes over the console's libSceHttp with
+  TLS checked against the system's certificates; only GameBanana's own hosts are contacted. A file installs only
+  when GameBanana's scan calls it clean, its MD5 matches and it holds RomFS files; code patches (`exefs/`, `.ips`,
+  `.pchtxt`, `.nso`) are flagged as not loadable here.
+
 ## Save Backups
 
 All settings → **Save Backups** (T-043, PS5 and desktop, offline) backs up the playing player's save and brings one
