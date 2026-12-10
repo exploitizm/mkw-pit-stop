@@ -258,9 +258,14 @@ def test_console_stages_need_yes_console(tmp_path, monkeypatch):
 # ---- the bench log
 LOG = """\
 [0.1] game: speed 0.50x over 5.0 s (300 frames, 0 interval changes, MKW_FPS 60)
+[0.9] race: in a race at the start of IsSequenceFlag
 [1.0] bench: window starts (the Knockout Tour's first rally)
 [6.0] game: speed 1.00x over 5.0 s (300 frames, 0 interval changes, MKW_FPS 60)
 [11.0] game: speed 0.99x over 5.0 s (300 frames, 0 interval changes, MKW_FPS 60)
+[11.5] race: out of the race at the start of ChatUIReady
+[16.0] game: speed 0.91x over 5.0 s (268 frames, 10 interval changes, MKW_FPS 60)
+[16.5] race: in a race at the start of IsSequenceFlag
+[21.0] game: speed 0.98x over 5.0 s (300 frames, 0 interval changes, MKW_FPS 60)
 [12.0] perf: slow frame 1234: 114.5 ms; blocked x
 [300.0] bench: frames over 33.3 ms 94, over 50 ms 29
 [300.0] bench: result mode=ko avg_ms=16.75 fps=59.7 low1=44.9 low01=29.5 worst_ms=114.5 frames=17000 secs=290.0 \
@@ -277,7 +282,8 @@ def test_parse_bench_log():
     assert m["worst_frame_ms"] == 114.5
     assert (m["frames_over_33ms"], m["frames_over_50ms"], m["frames_over_500ms"]) == (94, 29, 0)
     assert m["free_min_mib"] == 467 and m["largest_min_mib"] == 272 and m["oom_reliefs"] == 0
-    assert m["game_speed_min"] == 0.99  # the 0.50x before the bench window is the menus
+    # the 0.50x before the bench window is the menus, the 0.91x between races a rally's opening (MKW_DYN_FPS: 2 steps)
+    assert m["game_speed_min"] == 0.98
     assert m["crashes"] == 0 and m["fatals"] == 0
     assert rv.evaluate_gate(m, None)["status"] == "NEW_BASELINE"
 
@@ -383,3 +389,16 @@ def test_no_publish_commands_in_script():
     src = (ROOT / "tools/ps5/release_verify.py").read_text()
     code = [line for line in src.splitlines() if "subprocess" in line or "self.run(" in line]
     assert not any("gh" in line.split() or "tag" in line for line in code)
+
+
+def test_accept_checks_baseline_only():
+    base = {"avg_fps": 59.7, "low_1pct_fps": 44.9, "low_01pct_fps": 29.5, "free_min_mib": 467, "largest_min_mib": 272}
+    m = dict(base, largest_min_mib=249, crashes=0, fatals=0, oom_reliefs=0, frames_over_500ms=0, game_speed_min=0.99)
+    m["cold_boot_ok"] = True
+    gate = rv.evaluate_gate(m, base)
+    assert gate["status"] == "FAIL"
+    ok = rv.accept_checks(gate, {"largest_min_mib": "variance"})
+    assert ok["status"] == "ACCEPTED" and rv.gate_ok(ok) and not ok["failures"]
+    assert any("accepted by the user: variance" in c["note"] for c in ok["checks"])
+    crash = rv.evaluate_gate(dict(m, crashes=1), base)
+    assert rv.accept_checks(crash, {"largest_min_mib": "variance"})["status"] == "FAIL"  # the crash still fails

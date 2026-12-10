@@ -48,6 +48,7 @@ import json
 import os
 import posixpath
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -56,7 +57,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-for _p in (HERE, ROOT / "tools/build", ROOT / "recomp"):
+for _p in (HERE, ROOT / "tools/build", ROOT / "tools/prepare", ROOT / "recomp"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
@@ -82,8 +83,11 @@ STAGES = ("preflight", "backup", "bench", "restore", "package")
 BACKUP_ITEMS = ("profile", "backups", "mods", "mkw.ini")
 PROTECTED = ("updates/", "game/", "sce_sys/", "pitstop-game-dirs.txt")
 # Folders the game itself made: FTP may not remove what is in them (owned by the title's uid, 22/11/2026); a file left
-# there is reported, not fatal. A cache or build file that stays is fatal: the bench would not start clean.
-GAME_OWNED = ("profile/", "backups/", "mods/", "logs/", "cap/")
+# there is reported, not fatal. A cache or build file that stays is fatal: the bench would not start clean. cache/
+# holds the fixed-resolution RomFS files the game writes per game version (general_format.Product_<ver>), and
+# profile.<tag>/ are profile folders set aside by earlier test runs: both refused FTP removal on the first real run
+# (ps5-0.5.0, 09/12/2026).
+GAME_OWNED = ("profile/", "backups/", "mods/", "logs/", "cap/", "cache/", "profile.")
 
 # The benchmark: what the console runs (the PS5 profile's 60 fps, no frame generation) at a fixed 1080p.
 BENCH_INI = (
@@ -140,6 +144,14 @@ def short(game_version: str) -> str:
     return game_version.replace(".", "")
 
 
+def seq_table(game_version: str) -> Path | None:
+    """build/seq_nodes-<nnn>.tsv (1.0.0 also build/seq_nodes.tsv): the phase table MKW_BENCH drives the menus by
+    (seqwatch.c). prepare_ps5 copies build/seq_nodes*.tsv into a source checkout's stage; without it the bench sits
+    in the menus until its timeout (ps5-0.5.0: 1.0.0 twice, 70 min each)."""
+    names = [f"seq_nodes-{short(game_version)}.tsv"] + (["seq_nodes.tsv"] if game_version == "1.0.0" else [])
+    return next((ROOT / "build" / n for n in names if (ROOT / "build" / n).is_file()), None)
+
+
 def resolve_dumps(versions: list[str], given: dict[str, Path | None]) -> dict[str, Path]:
     """Each version's dump: the flag, else MKW_DUMP_<nnn>, else build/game<nnn> (paths stay out of git)."""
     out = {}
@@ -154,7 +166,7 @@ def check_dump(path: Path, game_version: str) -> str:
     prepare_ps5.py runs: a folder holding several versions builds the newest, so it must be the one asked for)."""
     if not path.exists():
         return f"{game_version}: no dump at {path}"
-    from machine import Failed  # noqa: PLC0415  (tools/build; heavy, only for this check)
+    from machine import Failed  # noqa: PLC0415  (tools/prepare; heavy, only for this check)
     from ps5_prepare_common import check  # noqa: PLC0415
 
     try:
@@ -218,7 +230,22 @@ def evaluate_gate(metrics: dict, baseline: dict | None) -> dict:
 
 
 def gate_ok(gate: dict) -> bool:
-    return gate.get("status") in ("PASS", "NEW_BASELINE")
+    return gate.get("status") in ("PASS", "NEW_BASELINE", "ACCEPTED")
+
+
+def accept_checks(gate: dict, accepted: dict[str, str]) -> dict:
+    """The gate with the user's accepted baseline checks ({metric: reason}) passed and noted: ACCEPTED when nothing
+    else fails. Only a baseline comparison (GATE_METRICS) can be accepted, never a hard limit (crash, OOM ...)."""
+    if not accepted:
+        return gate
+    out = json.loads(json.dumps(gate))
+    for c in out["checks"]:
+        if not c["ok"] and c["metric"] in accepted:
+            c["ok"], c["note"] = True, f"accepted by the user: {accepted[c['metric']]}"
+    out["failures"] = [f for f in out["failures"] if f.split("=", 1)[0] not in accepted]
+    if gate["status"] == "FAIL" and not out["failures"]:
+        out["status"] = "ACCEPTED"
+    return out
 
 
 # ---- the bench log
@@ -260,7 +287,22 @@ def parse_bench_log(text: str, ended: str | None = None) -> dict:
     start = text.find(WINDOW)
     end = text.rfind("bench: result")
     window = text[start if start >= 0 else 0 : end if end >= 0 else len(text)]
-    speeds = [float(s) for s in SPEED.findall(window)]
+    # Racing only (race_scene.c's "race: in a race" / "out of the race"): MKW_DYN_FPS (on in the PS5 profile) holds a
+    # race at 1.00x but allows at most 2 steps a frame outside one and leaves movies to the game, so a rally's opening
+    # read 0.85-0.94x in ps5-0.5.0's benches while every race window was 0.99-1.00x.
+    # The whole log is walked: the first race begins just before the window opens.
+    speeds, racing, inside = [], False, start < 0
+    for line in text.splitlines():
+        if WINDOW in line:
+            inside = True
+        elif "bench: result" in line:
+            break
+        elif "race: in a race" in line:
+            racing = True
+        elif "race: out of the race" in line:
+            racing = False
+        elif inside and racing and (m := SPEED.search(line)):
+            speeds.append(float(m.group(1)))
     metrics["game_speed_min"] = min(speeds) if speeds else None
     slow = sum(1 for s in SLOW.findall(window) if float(s) > 500)
     worst = metrics.get("worst_frame_ms")
@@ -437,6 +479,12 @@ def write_summary(
         "",
         scorecard(results, baselines),
         "",
+    ]
+    accepted = [(gv, m, why) for gv, r in results.items() for m, why in r.get("accepted", {}).items()]
+    if accepted:
+        lines += ["Checks the user accepted (--accept):", ""]
+        lines += [f"- {gv} `{m}`: {why}" for gv, m, why in accepted] + [""]
+    lines += [
         "## Staged artifacts",
         "",
         "| File | MiB | SHA-256 |",
@@ -696,8 +744,15 @@ class Runner:
     def bench_one(self, gv: str, baselines: dict) -> dict:
         out = BENCH_OUT / self.version / gv
         self.say(f"bench {gv}: clean, build, deploy, cold boot ({' '.join(COLD_SETS)}), KO ({' '.join(KO_SETS)})")
+        table = seq_table(gv)
+        if table is None and not self.dry:
+            raise ReleaseError(
+                f"bench {gv}: no build/seq_nodes-{short(gv)}.tsv (uv run tools/analisis/bin/seq_nodes.py)"
+            )
         self.clean()
         stage = self.build(gv)
+        if table is not None and not self.dry and not (stage / table.name).is_file():  # built before the table
+            shutil.copy2(table, stage / table.name)
         self.deploy(stage, BENCH_INI)
         if self.dry:
             return {}
@@ -760,19 +815,38 @@ class Runner:
         try:
             self.ctl("kill")
             for rel, want in sorted(manifest.items()):
+                # A file the clean could not remove (in a folder the title's uid owns) is still there and FTP may not
+                # write it either: one that matches the backup is left as it is. The clean does remove what sits
+                # directly in profile/ (account.uid, trophies.json): the bench then plays a fresh account, and this
+                # puts the player's back (ps5-0.5.0: the first restore stopped on backups/.last-restore, 550).
+                try:
+                    if hashlib.sha256(bench.ftp_get(ftp, f"{TITLE_DIR}/{rel}")).hexdigest() == want["sha256"]:
+                        continue
+                except ftplib.error_perm:
+                    pass
                 parts = rel.split("/")[:-1]
                 for i in range(1, len(parts) + 1):
                     try:
                         ftp.mkd(f"{TITLE_DIR}/{'/'.join(parts[:i])}")
                     except ftplib.error_perm:
                         pass
-                bench.ftp_put(ftp, f"{TITLE_DIR}/{rel}", (backup / "files" / rel).read_bytes())
-                if hashlib.sha256(bench.ftp_get(ftp, f"{TITLE_DIR}/{rel}")).hexdigest() != want["sha256"]:
+                try:
+                    bench.ftp_put(ftp, f"{TITLE_DIR}/{rel}", (backup / "files" / rel).read_bytes())
+                    ok = hashlib.sha256(bench.ftp_get(ftp, f"{TITLE_DIR}/{rel}")).hexdigest() == want["sha256"]
+                except ftplib.error_perm:
+                    ok = False
+                if not ok:
                     bad.append(rel)
             if "mkw.ini" not in manifest:  # the console had none: leave the release defaults, not the bench keys
                 bench.ftp_put(ftp, f"{TITLE_DIR}/mkw.ini", b"")
         finally:
             ftp.quit()
+        # The save's own rotation (save-backup/ keeps the newest three) and its commit scratch (save-tx/) change while
+        # the bench plays: reported, not fatal. Everything else, the committed save above all, must match.
+        churn = [r for r in bad if r.startswith(("profile/save-backup/", "profile/save-tx/"))]
+        bad = [r for r in bad if r not in churn]
+        if churn:
+            self.say(f"restore: {len(churn)} files of the save's rotation and scratch differ: {', '.join(churn[:5])}")
         if bad:
             raise ReleaseError(f"restore: SHA-256 differs after upload: {', '.join(bad[:10])}")
         self.state.data["restore"] = {"daily_driver": gv, "files": len(manifest)}
@@ -780,6 +854,34 @@ class Runner:
         self.say(f"restore: {gv} on the console, {len(manifest)} files verified")
 
     # package
+    def rescore(self) -> None:
+        """The gate again from each benched version's saved logs, with the current parser and the user's --accept
+        (ps5-0.5.0: the speed check moved to racing only after the benches ran; 1.8.0's largest block accepted)."""
+        accepted: dict[str, dict[str, str]] = {}
+        for item in self.a.accept:
+            gv, _, metric = item.partition(":")
+            if metric not in GATE_METRICS:
+                raise ReleaseError(
+                    f"--accept {item}: only a baseline check can be accepted ({', '.join(GATE_METRICS)})"
+                )
+            if not self.a.accept_reason:
+                raise ReleaseError("--accept needs --accept-reason")
+            accepted.setdefault(gv, {})[metric] = self.a.accept_reason
+        baselines = load_baselines()
+        for gv in self.versions:
+            r = self.state.results.get(gv)
+            if not r or "ko" not in r.get("logs", {}):
+                self.say(f"rescore {gv}: no bench result")
+                continue
+            metrics = parse_bench_log(Path(r["logs"]["ko"]).read_text(errors="replace"), None)
+            metrics["cold_boot_ok"] = r["metrics"].get("cold_boot_ok")
+            metrics["crashes"] = max(metrics["crashes"], r["metrics"].get("crashes") or 0)
+            gate = accept_checks(evaluate_gate(metrics, baselines.get("versions", {}).get(gv)), accepted.get(gv, {}))
+            r.update(metrics=metrics, gate=gate, accepted=accepted.get(gv, {}))
+            (BENCH_OUT / self.version / gv / "result.json").write_text(json.dumps(r, indent=1) + "\n", encoding="utf-8")
+            self.say(f"rescore {gv}: {gate['status']} " + "; ".join(gate["failures"]))
+        self.state.save()
+
     def package(self) -> Path:
         results = {gv: self.state.results[gv] for gv in self.versions if gv in self.state.results}
         if not self.dry and (
@@ -866,12 +968,25 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     for gv in SUPPORTED:
         ap.add_argument(f"--dump-{short(gv)}", type=Path, metavar="PATH", help=f"Mario Kart World {gv} dump")
     ap.add_argument("--daily-driver", default=LATEST, choices=SUPPORTED, help="game version left on the console")
-    ap.add_argument("--stage", choices=STAGES + ("all",), default="all")
+    ap.add_argument(
+        "--stage",
+        choices=STAGES + ("all", "rescore"),
+        default="all",
+        help="rescore (offline): the gate again from each version's saved logs, with --accept",
+    )
     ap.add_argument("--dry-run", action="store_true", help="print the plan and commands, touch nothing")
     ap.add_argument(
         "--yes-console", action="store_true", help="the user agreed to the console being backed up and cleaned"
     )
     ap.add_argument("--rebench", action="store_true", help="bench game versions again that already have a result")
+    ap.add_argument(
+        "--accept",
+        action="append",
+        default=[],
+        metavar="GV:METRIC",
+        help="with --stage rescore: pass this baseline check (one of GATE_METRICS) as the user decided; needs --accept-reason",
+    )
+    ap.add_argument("--accept-reason", help="why the user accepted it (recorded in the result and the summary)")
     ap.add_argument("--pytest", choices=("ps5", "all"), default="ps5", help="tests/ps5 (default) or every test")
     ap.add_argument(
         "--update-baselines",

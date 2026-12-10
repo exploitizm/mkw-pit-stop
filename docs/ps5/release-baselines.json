@@ -2,21 +2,53 @@
   "schema": 1,
   "note": "Verified 2-rally Knockout Tour release baselines per game version (warm cache, frame generation off, 1080p60), written by tools/ps5/release_verify.py --update-baselines after the user approves a release. null: no release run for that version yet; its first becomes the baseline. Only benchmark numbers belong here.",
   "versions": {
-    "1.0.0": null,
-    "1.8.0": {
-      "release": "pre-release-T-022",
-      "date": "2026-12-07",
+    "1.0.0": {
+      "release": "ps5-0.5.0",
+      "date": "2026-12-10",
       "avg_fps": 59.7,
-      "low_1pct_fps": 44.9,
-      "low_01pct_fps": 29.5,
-      "frames_over_33ms": 94,
-      "frames_over_50ms": 29,
-      "worst_frame_ms": 114.5,
-      "free_min_mib": 467,
-      "largest_min_mib": 272,
+      "low_1pct_fps": 47.5,
+      "low_01pct_fps": 29.7,
+      "free_min_mib": 446.0,
+      "largest_min_mib": 38.0,
+      "frames_over_33ms": 100,
+      "frames_over_50ms": 34,
+      "frames_over_500ms": 0,
+      "worst_frame_ms": 340.4,
+      "game_speed_min": 0.99,
       "oom_reliefs": 0,
       "crashes": 0
     },
-    "1.9.0": null
+    "1.8.0": {
+      "release": "ps5-0.5.0",
+      "date": "2026-12-10",
+      "avg_fps": 59.8,
+      "low_1pct_fps": 48.3,
+      "low_01pct_fps": 31.5,
+      "free_min_mib": 552.0,
+      "largest_min_mib": 249.0,
+      "frames_over_33ms": 59,
+      "frames_over_50ms": 20,
+      "frames_over_500ms": 0,
+      "worst_frame_ms": 363.8,
+      "game_speed_min": 0.99,
+      "oom_reliefs": 0,
+      "crashes": 0
+    },
+    "1.9.0": {
+      "release": "ps5-0.5.0",
+      "date": "2026-12-10",
+      "avg_fps": 59.8,
+      "low_1pct_fps": 48.4,
+      "low_01pct_fps": 32.0,
+      "free_min_mib": 493.0,
+      "largest_min_mib": 89.0,
+      "frames_over_33ms": 56,
+      "frames_over_50ms": 24,
+      "frames_over_500ms": 0,
+      "worst_frame_ms": 491.8,
+      "game_speed_min": 0.99,
+      "oom_reliefs": 0,
+      "crashes": 0
+    }
   }
 }

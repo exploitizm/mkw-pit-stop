@@ -286,3 +286,12 @@ def test_build_game_packages_spirv_nup_without_pc_files(tmp_path: Path, monkeypa
     build_game.package_shaders(package, spirv)
     with NupReader(nup) as reader:
         assert len(reader.romfs) == 3
+
+
+def test_check_no_game_ps5_every_seq_nodes_table(tmp_path: Path) -> None:
+    # each game version's phase table is made from its main: none may ship (0.5.0 benches put -100/-190 in build/)
+    for name in ("seq_nodes.tsv", "seq_nodes-100.tsv", "seq_nodes-180.tsv", "seq_nodes-190.tsv"):
+        d = tmp_path / name
+        d.mkdir()
+        (d / name).write_text("# getter_off\tname_slot_off\tname\n", encoding="utf-8")
+        assert any("forbidden game/binary file name" in e for e in release_ps5.check_no_game_ps5(d)), name

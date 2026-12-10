@@ -65,6 +65,8 @@ FORBIDDEN_NAMES = {
     "main", "sdk", "subsdk0", "subsdk1", "rtld", "instructions.json", "sm_86_instructions.txt",
     "eboot.bin", "mkw.sym", "seq_nodes.tsv",
 }
+# each game version's phase table (seq_nodes.tsv, seq_nodes-180.tsv ...: offsets into the game's main, made from it)
+SEQ_NODES_RE = re.compile(r"seq_nodes(?:-\d+)?\.tsv")
 SOURCE_ALLOW = {"gen.py", "release.py", "release_ps5.py", "prepare.py"}
 # The sources the PS5 builder runs: the desktop package's list (dist.SOURCES: what prepare_ps5.py imports, kept with
 # it upstream) and the PS5 release's own tools. Its own copy of the list fell behind (no tools/i18n/catalog.py, which
@@ -117,7 +119,7 @@ def check_no_game_ps5(root: Path, allow_placeholder_eboot: bool = False) -> list
         if p.suffix.lower() in FORBIDDEN_EXTS:
             errors.append(f"{rel}: forbidden game/shader file extension ({p.suffix})")
             continue
-        if p.name in FORBIDDEN_NAMES:
+        if p.name in FORBIDDEN_NAMES or SEQ_NODES_RE.fullmatch(p.name):
             if not (allow_placeholder_eboot and p.name == "eboot.bin"):
                 errors.append(f"{rel}: forbidden game/binary file name ({p.name})")
                 continue
@@ -375,7 +377,8 @@ def build_placeholder_title(bundle: Path, out_title: Path, version: str) -> None
         prepare_ps5.link_ps5_eboot(layout, layout["rt_obj"], [stub_o], work, out_title)
         # Keep placeholder free of game/profiling tables (mkw.sym, seq_nodes.tsv) and game id
         (out_title / "mkw.sym").unlink(missing_ok=True)
-        (out_title / "seq_nodes.tsv").unlink(missing_ok=True)
+        for table in out_title.glob("seq_nodes*.tsv"):
+            table.unlink()
         (out_title / "pitstop-game.id").unlink(missing_ok=True)
 
 
@@ -396,7 +399,10 @@ def build_console_builder_placeholder(bundle: Path, out_title: Path, version: st
     for name in ("param.json", "icon0.png"):
         if (bundle / "sce_sys" / name).is_file():
             shutil.copy2(bundle / "sce_sys" / name, out_title / "sce_sys" / name)
-    for name in ("mkw.sym", "seq_nodes.tsv", "seq_nodes-180.tsv", "pitstop-game.id"):
+    # placeholder.py builds the title the developer way, which copies build/seq_nodes*.tsv (game tables) into it
+    for table in out_title.glob("seq_nodes*.tsv"):
+        table.unlink()
+    for name in ("mkw.sym", "pitstop-game.id", *(t.name for t in out_title.glob("seq_nodes*.tsv"))):
         if (out_title / name).exists():
             sys.exit(f"release_ps5: the placeholder has {name}")
 

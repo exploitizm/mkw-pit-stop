@@ -5,6 +5,43 @@ Each version's section is that release's notes: `tools/build/notes.py` puts it i
 section has a summary paragraph, `### Changes` (each with its issue, #N), `### Tested` (what was run from the packages
 before publishing) and optionally `### Known issues`.
 
+## ps5-0.5.0
+
+**Mario Kart World: Pit Stop** (`PPSA99193`) 0.5.0 adds game version 1.9.0 and makes the DualSense a full PS5 controller: HD haptics and the pad speaker, adaptive triggers, gyro steering and a light bar that follows the race, for up to four players. Pit Stop can now browse and install GameBanana mods, back up and restore saves, and show trophies as system notifications. The game pauses cleanly behind the Home menu. Knockout Tours run with far fewer slow frames and no longer run out of memory in the benchmark. Nothing of the game is in the release.
+
+### Changes
+
+- **Mario Kart World 1.9.0** (#101), alongside 1.0.0 and 1.8.0. The builder writes the shaders as one `spirv.nup`, so 1.9.0 starts with the same memory as 1.8.0.
+- **DualSense, players 1-4:** HD haptics driven by the game's rumble and sound, and chimes from the pad speaker (#96); adaptive triggers (#97); gyro and accelerometer with optional gyro steering (#100); a light bar that follows the race (#102, `[input] ps5_lightbar`). Input is no longer up to a few frames late: the motion thread had been emptying the game's pad queue (#108).
+- **GameBanana mod browser** in Pit Stop: browse, install and manage mods on the console (#98).
+- **Save Backups** page in Pit Stop: backups of the save, restored at the next start (#103). Save commits no longer rewrite the whole save on the PS5's file system (#113).
+- **Trophies** shown as PS5 system notifications, with a viewer in Pit Stop (#105). A Knockout Tour rally no longer unlocks Grand Prix Rookie or Open Road (#114).
+- **Home, Control Center and Rest Mode:** the game pauses and resumes at full speed instead of fast-forwarding (#109).
+- **Compact telemetry HUD** (`MKW_PERF_OVERLAY=compact`, #99).
+- **Smoother Knockout Tours.** Stale sparse texture layers are unbound, the game's texture heap is followed through its own allocator, glyphs are cached and resolution can be fixed (#87, #111 for 1.0.0); the RADV shader-cache lock no longer stalls for seconds and a fragmentation guard keeps large memory blocks free (#88); fault runs and unpack yields (#90); partial-slab commits split and prechecks re-armed outside the texture lock (#91); recording copies swept in slices, which removed a burst every 150 frames: +5.5 fps on the 1% low (#92); write-watch hold ordering and a sharded copy index (#93); texture slots in fixed pages (#85); moved textures keep their image (#86); mesh scratch in 16 MiB chunks (#112).
+- The builder takes a `.nup` whose update holds the game without a base package (#82).
+
+### Tested
+
+On a base PS5, with this release's build made by the PC builder (`prepare_ps5.py`) from each game version's dump, a clean install, a cold boot, then a 2-rally Knockout Tour at 60 fps and 1080p (the release benchmark, `tools/ps5/release_verify.py`; 10/12):
+
+| Game | Average | 1% low | 0.1% low | Worst frame | Lowest free memory |
+|---|---|---|---|---|---|
+| 1.0.0 | 59.7 fps | 47.5 fps | 29.7 fps | 340 ms | 446 MiB |
+| 1.8.0 | 59.8 fps | 48.3 fps | 31.5 fps | 364 ms | 552 MiB |
+| 1.9.0 | 59.8 fps | 48.4 fps | 32.0 fps | 492 ms | 493 MiB |
+
+All 12 races of each run finished at 0.99-1.00x game speed with no crash and no out-of-memory relief. 1.8.0 against 0.4.3's code (07/12): 1% low 48.3 against 44.9 fps, 0.1% low 31.5 against 29.5 fps, frames over 33 ms 59 against 94. The runtime is built with a new profile taken on the console (1.9.0 Grand Prix, 09/12) and ThinLTO.
+
+Not run: Build on this PS5 with this release's placeholder, the builder packages on a clean Windows or Linux PC, an update through ProsperoStore.
+
+### Known issues
+
+- Split screen with 3 or 4 players is heavy; the race keeps its speed at a lower frame rate.
+- Rest Mode with the game running has not been tested.
+- A dump on a USB drive must stay connected whenever you play a game built from it.
+- Online play has been tested only on loopback, not between homes.
+
 ## ps5-0.4.3
 
 **Mario Kart World: Pit Stop** (`PPSA99193`) 0.4.3 fixes installing from the PC builders over FTP with ftpsrv.elf v0.22, which stopped with `550 File exists`, hung while listing the console's folder, or failed the size check on `libc.prx` and `eboot.bin`. The game itself is unchanged from 0.4.2. Nothing of the game is in the release.
