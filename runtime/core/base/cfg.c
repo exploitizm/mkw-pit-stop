@@ -461,6 +461,7 @@ static const CfgRow rows[] = {
     K("PUSH_STAGE"),
     K("PW_FAULT_BATCH"),
     K("PW_HOT"),
+    K("QORDER_FAST"),
     K("QORDER_LOG"),
     K("QORDER_LOG_AT"),
     K("QORDER_PARTS"),
@@ -498,6 +499,7 @@ static const CfgRow rows[] = {
     K("SHADOW"),
     K("SHADOW_AUTO_RUNS"),
     K("SHADOW_DRAWS"),
+    K("SHADOW_HOT_KEEP"),
     K("SHADOW_SUBMIT"),
     K("SHADOW_TRIM"),
     K("SHADOW_UNC"),
@@ -819,6 +821,14 @@ static const struct { const char *key, *value; } PS5[] = {
     // -0.55 / -0.84 ms. A 1.8.0 race with it on was watched by the user: no stale textures. PS5 only: Linux and Windows
     // have no peek (plat_mem_written_any answers "may be written"), so each check there would query its span.
     {"SNAP_SCOPED", "1"},
+    // Queue order with recording ends from their copies' prefixes and parts without a second copy (nvn_qorder.c), and
+    // hot shadow pools that stay hot while their probe finds them written (vk_shadow_hot.h). In-run A/B of both
+    // together, 1.9.0 Grand Prix, 15 s blocks, race start left out (T-061, 11/12/2026): 2P 19.89 -> 19.42 ms (median
+    // -0.38), write faults 36.8 -> 33.4 a frame; 4P 36.78 -> 35.73 ms (median -0.52), faults 17.7 -> 3.5 a frame,
+    // ordering 0.61-0.67 -> 0.42-0.46 ms a submit; 1P with both on 16.75 ms, 1% low 51.4 (16.76 / 50.6 before).
+    // Byte-identical streams (tests/runtime/test_qorder_fast.py); what a sync copies is unchanged (test_shadow_hot.py).
+    {"QORDER_FAST", "1"},
+    {"SHADOW_HOT_KEEP", "1"},
     // Cold guest memory packed (vk_mem_upload.c pack_step): the cold feed freezes the 2 MiB regions unwritten for 60 s
     // and the governor compresses their 64 KiB units into a direct-memory store. 1.8.0 Grand Prix (pack-gain-20261124,
     // with TEX_PRESSURE): 1,573 MiB packed into 453 MiB, hard governor passes 1,827 -> 87, census minimum free 168 ->
