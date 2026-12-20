@@ -139,6 +139,8 @@ int plat_file_atomic_cleanup(const char *path) {
 __attribute__((weak)) void plat_threads_log(void (*emit)(const char *line)) { (void)emit; }
 __attribute__((weak)) int plat_thread_priority_mode(int on) { (void)on; return -1; }
 __attribute__((weak)) int plat_tsc_clock_mode(int on) { (void)on; return -1; }
+__attribute__((weak)) int plat_memcmp_mode(int on) { (void)on; return -1; }
+__attribute__((weak)) void plat_memcmp_probe(void (*emit)(const char *line)) { (void)emit; }
 __attribute__((weak)) void plat_cond_probe(void) {}
 __attribute__((weak)) void plat_lock_prof_mode(int on) { (void)on; }
 __attribute__((weak)) int plat_lock_fast_mode(int on) { return (void)on, 0; }

@@ -78,6 +78,7 @@ WRAP_SYMS = (
     "pthread_create", "pthread_join", "pthread_detach", "fclose", "fflush",
     "malloc", "calloc", "realloc", "free", "posix_memalign", "aligned_alloc", "memalign",
     "malloc_usable_size", "reallocf", "reallocarray", "getline", "getdelim",
+    "memcmp",   # ps5_memcmp.c (MKW_PS5_MEMCMP)
 )
 
 DEFSYM_CORE = (

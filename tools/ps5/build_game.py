@@ -74,7 +74,7 @@ PROFILE_RT_FILES = ("InstrProfiling", "InstrProfilingBuffer", "InstrProfilingWri
 RUNTIME = ROOT / "runtime"
 PLATFORM_SOURCES = {
     "common", "prot_watch", "ps5_guest_memory", "ps5_memory", "ps5_mixed", "ps5_loader_io",
-    "ps5_mutex", "ps5_threads", "ps5_fiber", "ps5_recv", "ps5_sys", "ps5_audio", "ps5_haptics", "ps5_pad_speaker",
+    "ps5_memcmp", "ps5_mutex", "ps5_threads", "ps5_fiber", "ps5_recv", "ps5_sys", "ps5_audio", "ps5_haptics", "ps5_pad_speaker",
     "ps5_triggers",
     "ps5_lightbar",
     "ps5_lifecycle",
@@ -339,7 +339,7 @@ def import_inventory(sdk: Path, objects: list[Path], env: dict[str, str], out: P
     # entry points and the function profiler's counter, each by name (lld's --undefined-glob makes no GC root) (rt_sj_owner, rt_spin_gate and rt_udf, new in upstream 0.1.13,
     # were cut and the builder's link failed, 17/11/2026). The whole runtime object instead keeps desktop-only code
     # whose SDL calls the PS5 has no library for.
-    gc = ["--gc-sections", "-u", "main", "-u", "catchReturnFromMain",
+    gc = ["--gc-sections", "-u", "main", "-u", "catchReturnFromMain", "-u__wrap_memcmp",
           *(f"-u{name}" for name in game_interface(sdk, env, out / "runtime-inventory.o"))] if reachable else []
     result = subprocess.run([str(sdk / "bin/ld.lld"), "-r", *gc, *(lto_args or []), *map(str, objects), "-o", str(aggregate)],
                             env=env, text=True, capture_output=True, check=False)
@@ -483,7 +483,8 @@ def main() -> int:
     log = link / "title-link.log"
     with log.open("w") as stream:
         result = subprocess.run(["bash", str(title / "ps5/tools/link-title.sh"), str(link), str(vulkan), str(sdk),
-                                 str(loader), *map(str, libraries)], env=env, stdout=stream,
+                                 str(loader), *map(str, libraries),
+                                 "--wrap=memcmp"], env=env, stdout=stream,
                                 stderr=subprocess.STDOUT, check=False)
     print(f"Title link log: {log}")
     if result.returncode:

@@ -453,6 +453,7 @@ static const CfgRow rows[] = {
     K("PS5_CCX"),
     K("PS5_DEDICATED_TEX"),
     K("PS5_FAST_LOCK"),
+    K("PS5_MEMCMP"),
     K("PS5_OVERLAP"),
     K("PS5_PRIO_INHERIT"),
     K("PS5_PW_BATCH"),
@@ -829,6 +830,10 @@ static const struct { const char *key, *value; } PS5[] = {
     // Byte-identical streams (tests/runtime/test_qorder_fast.py); what a sync copies is unchanged (test_shadow_hot.py).
     {"QORDER_FAST", "1"},
     {"SHADOW_HOT_KEEP", "1"},
+    // Every memcmp of the title, RADV's too, with AVX2 instead of the console's (runtime/platform/ps5_memcmp.c), which
+    // takes 16 ns for 16 equal bytes. In-run A/B, 1.9.0 Grand Prix, 15 s blocks, one run and one inverted each
+    // (21/12/2026): 1P work (frame less pacing) -2.47 / +0.78 ms, 4P frame -1.70 / +0.40 ms: -0.85 and -0.65 balanced.
+    {"PS5_MEMCMP", "1"},
     // Cold guest memory packed (vk_mem_upload.c pack_step): the cold feed freezes the 2 MiB regions unwritten for 60 s
     // and the governor compresses their 64 KiB units into a direct-memory store. 1.8.0 Grand Prix (pack-gain-20261124,
     // with TEX_PRESSURE): 1,573 MiB packed into 453 MiB, hard governor passes 1,827 -> 87, census minimum free 168 ->

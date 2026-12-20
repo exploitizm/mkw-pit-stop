@@ -49,6 +49,9 @@ int plat_guest_affinity(uint64_t mask);     // PS5: the game's threads only (0: 
 // priorities always apply (Linux, Windows). PS5 (ps5_threads.c): MKW_THREAD_PRIO, off by default (perf.c).
 int plat_thread_priority_mode(int on);
 int plat_tsc_clock_mode(int on);
+// PS5 (ps5_memcmp.c): the title's memcmp with AVX2 (1) or the console's (0); returns -1 elsewhere. The probe times both.
+int plat_memcmp_mode(int on);
+void plat_memcmp_probe(void (*emit)(const char *line));
 void plat_cond_probe(void);
 void plat_lock_prof_mode(int on);
 int plat_lock_fast_mode(int on);   // PS5: locks created from now on are the fast kind; returns how many exist already
