@@ -45,11 +45,12 @@ TITLE_NAME = "MKW PS5 Smoke"
 SAMPLE = "mkwps5smoke"
 TEMPLATE = "91179df760df1e6c6f2d4d172bc435319d79ff3c"
 GLM = "1ad55c5016339b83b7eec98c31007e0aee57d2bf"
-# The app SDK matches the published Hookshot PS5 beta's. PS5_Mesa is upstream main of 10/11/2026 (15/11/2026, was the
-# beta's 47e9eb6): a freed buffer keeps its memory until the GPU is done, buffer pieces map only where nothing else
-# is, a 128 MiB mesh scratch ring. PS5_Vulkan builds the RADV archive with its own SDK pin, separate from the title's.
+# The app SDK matches the published Hookshot PS5 beta's. PS5_Mesa is upstream main of 19/12/2026 (20/12/2026, was
+# 0f86253f of 10/11): GC 10.1.3's NGG and index-buffer errata, and no pipeline cached without its shaders. From before: a
+# freed buffer keeps its memory until the GPU is done, buffer pieces map only where nothing else is, a 128 MiB mesh
+# scratch ring. PS5_Vulkan builds the RADV archive with its own SDK pin, separate from the title's.
 VULKAN = "7f492b4c6f67a4e8c8c67a4272cfeef22abea9cc"
-MESA = "0f86253f674c425052948eb3cb116c81e646a734"
+MESA = "25771336e69cad54f8d8a6dacdfa198fd00cf9a9"
 APP_SDK = "611893fc25ef3e138f5bc2c90d829d8b58174cd2"
 RADV_SDK = "b83202be73e930050e00de0f1b4d9ec46c0391bf"
 
