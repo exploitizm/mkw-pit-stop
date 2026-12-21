@@ -142,6 +142,47 @@ const char st_MESH_MAIN_CS[] =
 "    for (uint p = v; p < MESH_PRIMS; p += 32u)\n"
 "        for (uint k = 0u; k < 3u; k++) mto.d[(g * MESH_PRIMS + p) * 3u + k] = g * 32u + (p < np ? mib[3u * p + k] : 0u);\n"
 "}\n";
+const char st_MESH_OUTPUT_MAIN[] =
+"void store_vertex(uint dst, uint v, uint p) {\n"
+"    if (v >= @VERTS@u) v = 0u;\n"
+"@STORE@\n"
+"}\n"
+"void main() {\n"
+"    uint g = gl_WorkGroupID.x, lane = gl_LocalInvocationIndex;\n"
+"    if (lane == 0u) mprims = 0u;\n"
+"    for (uint k = gl_LocalInvocationIndex; k < MV_WORDS; k += 32u) mv[k] = 0u;\n"
+"    for (uint k = gl_LocalInvocationIndex; k < MESH_PRIMS * 3u; k += 32u) mib[k] = 0u;\n"
+"    if (HAS_TASK) {\n"
+"        uint task = mmap.d[g] >> 5u;\n"
+"        for (uint k = lane; k < 1024u; k += 32u) tp[k] = trec.d[task * 1025u + k];\n"
+"    }\n"
+"    barrier();\n"
+"    if (lane < @THREADS@u) sm_main();\n"
+"    barrier();\n"
+"    // The previous host sent zero in the padding word and allocated 32 vertices and 64 triangles.\n"
+"    bool current = mp.output_layout == 1u;\n"
+"    uint nv = current ? @OUTVERTS@u : 32u, nprim = current ? @PRIMS@u : 64u;\n"
+"    uint stride = current ? @STRIDE@u : 68u, np = min(mprims, MESH_PRIMS);\n"
+"    @WRITE@\n"
+"}\n";
+const char st_MESH_WRITE_PRIMITIVE[] =
+"for (uint p = lane; p < nprim; p += 32u) {\n"
+"        for (uint k = 0u; k < 3u; k++) {\n"
+"            uint corner = 3u * p + k, index = 0u;\n"
+"            if (p < np && corner < nv) {\n"
+"                index = corner;\n"
+"                store_vertex((g * nv + corner) * stride, mib[corner], p);\n"
+"            }\n"
+"            mto.d[g * nprim * 3u + corner] = g * nv + index;\n"
+"        }\n"
+"    }";
+const char st_MESH_WRITE_VERTEX[] =
+"for (uint v = lane; v < nv; v += 32u) store_vertex((g * nv + v) * stride, v, 0u);\n"
+"    for (uint p = lane; p < nprim; p += 32u)\n"
+"        for (uint k = 0u; k < 3u; k++) {\n"
+"            uint i = 3u * p + k;\n"
+"            mto.d[g * nprim * 3u + i] = g * nv + (p < np && mib[i] < nv ? mib[i] : 0u);\n"
+"        }";
 const char st_MESH_ZERO[] =
 "    for (uint k = gl_LocalInvocationIndex; k < MV_WORDS; k += 32u) mv[k] = 0u;\n"
 "    for (uint k = gl_LocalInvocationIndex; k < MESH_PRIMS * 3u; k += 32u) mib[k] = 0u;\n";

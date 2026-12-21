@@ -4,6 +4,7 @@ The shader translator (`sm86/translate`), the SPIR-V patcher and the recompiler'
 
 | File | What it checks |
 |---|---|
+| `test_mesh_output.py` | Runs the generated mesh attribute gather on multi-tile vertex and primitive data, including sparse output locations and more than 64 triangles |
 | `test_warp32.py` | Executes the translator's actual shuffle/ballot helpers and emitted signed/unsigned reductions as C++ on synthetic 32/64/128-lane subgroups, with distinct values per logical warp and partially active masks |
 | `test_spirv_images.py` | Integer image variants of synthetic compute shaders through the production patcher (`t_spirv_images.c`): signed and unsigned storage images, separate image/sampler construction, input preservation and actionable failure reasons; optional SPIR-V validation |
 | `test_translate_base.py` | `translate.py --base`: a program's outputs linked from the played version's pass, a rewrite that leaves the played file, a resumed pass that keeps what is there |

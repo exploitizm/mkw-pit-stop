@@ -24,6 +24,7 @@
 #define NOP_LOW16 0x7918
 #define CODE_SIZE_AT 0x44
 #define C1_AT 0x3C
+#define MESH_GS_AT 0x64   // a mesh program's offset of its passthrough GS header (mesh_primitive_header)
 static const uint8_t CONTROL_MAGIC[4] = {0x34, 0x12, 0x76, 0x98};
 
 typedef struct {
@@ -124,6 +125,10 @@ static void add_stage(ShaderSet *s, const char *slot_stage, Bytes ctl, Bytes cod
     uint32_t size, off;
     if (u32_at(ctl, C1_AT, &size) && u32_at(ctl, C1_AT + 4, &off) && size && (uint64_t)off + size <= code.n)
         c1 = slice(code, off, (uint64_t)off + size);
+    // mesh_primitive_header: the header of the per-primitive outputs, past the mesh program's code
+    Bytes gsph = {NULL, 0};
+    if (u32_at(ctl, MESH_GS_AT, &off) && ctl.p[0x56] == 7 && off && (uint64_t)off + SPH_SIZE <= code.n)
+        gsph = slice(code, off, (uint64_t)off + SPH_SIZE);
     code.n = trim(code, stage);
     Sha1 h;
     uint8_t key[20];
@@ -145,6 +150,7 @@ static void add_stage(ShaderSet *s, const char *slot_stage, Bytes ctl, Bytes cod
     st->ctl = copy(ctl), st->ctl_len = ctl.n;
     st->code = copy(code), st->code_len = code.n;
     if (c1.n) st->c1 = copy(c1), st->c1_len = c1.n;
+    if (gsph.n) st->gsph = copy(gsph), st->gsph_len = gsph.n;
     s->slot[i] = ++s->n;
 }
 
@@ -488,7 +494,7 @@ int extract_shaders(const char *romfs, const char *exefs, ShaderSet *s, char *er
 }
 
 void shader_set_free(ShaderSet *s) {
-    for (size_t i = 0; i < s->n; i++) free(s->v[i].ctl), free(s->v[i].code), free(s->v[i].c1);
+    for (size_t i = 0; i < s->n; i++) free(s->v[i].ctl), free(s->v[i].code), free(s->v[i].c1), free(s->v[i].gsph);
     free(s->v), free(s->slot);
     memset(s, 0, sizeof *s);
 }

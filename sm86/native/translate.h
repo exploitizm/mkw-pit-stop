@@ -11,6 +11,9 @@ typedef struct {
     size_t control_size;
     const void *constants;
     size_t constants_size;
+    /* A mesh program's passthrough GS header (extract.py's .gsph), or none: its per-primitive outputs. */
+    const void *primitive_header;
+    size_t primitive_header_size;
     const char *stage; /* NULL: SPH detection, otherwise index.csv's stage */
     unsigned flags;
 } Sm86Input;

@@ -118,6 +118,8 @@ const GfxShader *gfx_shader_variant_of(const GfxShader *s);   // the generic sha
 uint32_t gfx_shader_inputs(const GfxShader *s, GfxShaderIo io[32]);    // Input Locations (VS attributes, FS varyings) as a mask
 uint32_t gfx_shader_outputs(const GfxShader *s, GfxShaderIo io[32]);   // Output Locations (VS varyings, FS colour targets)
 int gfx_shader_mesh_kind(const GfxShader *s);             // GFX_MESH_*, from the "stage" of the prepared reflection
+typedef struct { uint32_t vertices, primitives, vertex_words, version; } GfxMeshOutput;
+GfxMeshOutput gfx_shader_mesh_output(const GfxShader *s); // mesh-as-compute scratch layout, including older prepared shaders
 // Task/mesh as compute: the program's compute form, NULL if none; and whether s is one.
 const GfxShader *gfx_shader_cs_variant(const GfxShader *s);
 int gfx_shader_cs_of_mesh(const GfxShader *s);

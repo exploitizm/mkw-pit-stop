@@ -99,11 +99,11 @@ static void *worker(void *arg) {
         if (k >= w->count)
             break;
         Job job = w->jobs[k];
-        size_t n = 0, cn = 0, c1n = 0;
+        size_t n = 0, cn = 0, c1n = 0, gn = 0;
         char *codepath = join(w->shaders, job.sha, ".code"), *ctlpath = join(w->shaders, job.sha, ".ctl"),
-             *c1path = join(w->shaders, job.sha, ".c1");
+             *c1path = join(w->shaders, job.sha, ".c1"), *gpath = join(w->shaders, job.sha, ".gsph");
         void *code = codepath ? read_file(codepath, &n) : NULL, *ctl = ctlpath ? read_file(ctlpath, &cn) : NULL,
-             *c1 = c1path ? read_file(c1path, &c1n) : NULL;
+             *c1 = c1path ? read_file(c1path, &c1n) : NULL, *gsph = gpath ? read_file(gpath, &gn) : NULL;
         int ok = code && ctl;
         size_t peak = 0;
         if (ok && w->dump) {
@@ -121,7 +121,7 @@ static void *worker(void *arg) {
                 fprintf(stderr, "%s: %s\n", job.sha, result.error);
             sm86_stage_free(&result);
         } else if (ok) {
-            Sm86Input in = {code, n, ctl, cn, c1, c1n, job.stage, w->flags | SM86_TRANSLATE_DRIVER};
+            Sm86Input in = {code, n, ctl, cn, c1, c1n, gsph, gn, job.stage, w->flags | SM86_TRANSLATE_DRIVER};
             Sm86Output result = {0};
             ok = sm86_translate(&in, &result);
             peak = result.arena_bytes;
@@ -142,9 +142,11 @@ static void *worker(void *arg) {
         free(code);
         free(ctl);
         free(c1);
+        free(gsph);
         free(codepath);
         free(ctlpath);
         free(c1path);
+        free(gpath);
         pthread_mutex_lock(&w->lock);
         if (ok)
             w->ok++;

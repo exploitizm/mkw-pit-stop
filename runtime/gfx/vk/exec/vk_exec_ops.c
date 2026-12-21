@@ -454,10 +454,9 @@ static void bind_handles(uint64_t *dst, int cap, const p_bind_handles *b) {
 // DrawMeshTasks without VK_EXT_mesh_shader: the task program (if any) and the mesh
 // program run as compute shaders, the task's into records, the mesh's into vertices and triangles (device-local
 // scratch, vk_mesh_cs.c), and a plain indexed draw of those with the fragment shader of the program. A task workgroup
-// launches MESH_CS_PER_TASK mesh workgroups whether it uses them or not: the unused ones write degenerate triangles.
+// can launch up to MESH_CS_PER_TASK mesh workgroups. The compaction pass emits the actual dispatch and index counts.
 #define MESH_CS_PER_TASK 32
 #define MESH_CS_TASK_REC 1025   // words a task record: the payload, then its mesh count (head.py TASK_REC)
-#define MESH_CS_PRIMS 64
 
 static void op_draw_mesh_cs(VkExec *ex, const p_draw_mesh *d) {
     if (d->count <= 0) return;
@@ -481,13 +480,15 @@ static void op_draw_mesh_cs(VkExec *ex, const p_draw_mesh *d) {
         return warn_once(W_PIPELINE, "a task/mesh compute pipeline could not be created: those draws are skipped");
     // room for every mesh workgroup the tasks could ask for; the compaction launches only those they did
     uint32_t groups = task ? (uint32_t)d->count * MESH_CS_PER_TASK : (uint32_t)d->count;
-    uint64_t nidx = (uint64_t)groups * MESH_CS_PRIMS * 3;
-    struct { VkDeviceAddress trec, mvo, mto, map; uint32_t has_task, pad; } pc = {0, 0, 0, 0, task != NULL, 0};
+    GfxMeshOutput out = gfx_shader_mesh_output(mesh);
+    uint64_t nidx = (uint64_t)groups * out.primitives * 3;
+    VkDeviceSize stride = out.vertex_words * 4, size = (VkDeviceSize)groups * out.vertices * stride;
+    struct { VkDeviceAddress trec, mvo, mto, map; uint32_t has_task, output_layout; } pc = {0, 0, 0, 0, task != NULL, out.version};
     VkBuffer tb, vb, ib, mb, ab = VK_NULL_HANDLE;
     VkDeviceSize to, vo, io, mo, ao = 0;
     VkDeviceAddress aa = 0;
     if (!vk_mesh_cs_alloc(ex->fence, task ? (VkDeviceSize)d->count * MESH_CS_TASK_REC * 4 : 256, &tb, &to, &pc.trec) ||
-        !vk_mesh_cs_alloc(ex->fence, (VkDeviceSize)groups * 32 * MESH_CS_VWORDS * 4, &vb, &vo, &pc.mvo) ||
+        !vk_mesh_cs_alloc(ex->fence, size, &vb, &vo, &pc.mvo) ||
         !vk_mesh_cs_alloc(ex->fence, nidx * 4, &ib, &io, &pc.mto) ||
         !vk_mesh_cs_alloc(ex->fence, (VkDeviceSize)groups * 4, &mb, &mo, &pc.map) ||
         (task && !vk_mesh_cs_alloc(ex->fence, 32, &ab, &ao, &aa)) ||
@@ -508,7 +509,7 @@ static void op_draw_mesh_cs(VkExec *ex, const p_draw_mesh *d) {
         vkCmdDispatch(ex->cb, (uint32_t)d->count, 1, 1);
         ex->recorded += 2;
         vk_exec_barrier(ex);
-        struct { VkDeviceAddress trec, map, args; uint32_t tasks, pad; } cpc = {pc.trec, pc.map, aa, (uint32_t)d->count, 0};
+        struct { VkDeviceAddress trec, map, args; uint32_t tasks, prims; } cpc = {pc.trec, pc.map, aa, (uint32_t)d->count, out.primitives};
         bind_pipeline(ex, VK_PIPELINE_BIND_POINT_COMPUTE, cp);
         vkCmdPushConstants(ex->cb, cl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof cpc, &cpc);
         vkCmdDispatch(ex->cb, 1, 1, 1);
@@ -525,7 +526,6 @@ static void op_draw_mesh_cs(VkExec *ex, const p_draw_mesh *d) {
     vk_exec_barrier(ex);   // the vertices and triangles are read as vertex and index buffers
     if (nidx > UINT32_MAX || !prepare_draw_ex(ex, NVN_DRAW_PRIMITIVE_TRIANGLES, (int32_t)nidx, 0, 2)) return;
     vk_exec_frame.draws++;
-    VkDeviceSize stride = MESH_CS_VWORDS * 4, size = (VkDeviceSize)groups * 32 * stride;
     vkCmdBindVertexBuffers2(ex->cb, 0, 1, &vb, &vo, &size, vk_pipeline_vertex_input_dynamic() ? NULL : &stride);
     B.vb_valid = 0;   // binding 0 is ours now: the next draw binds its streams again
     vkCmdBindIndexBuffer(ex->cb, ib, io, VK_INDEX_TYPE_UINT32);

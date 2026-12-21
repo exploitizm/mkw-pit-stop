@@ -188,7 +188,7 @@ static void buffers(StBuilder *b, StLines *v) {
         "#extension GL_EXT_buffer_reference : require",
         "#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require",
         "layout(buffer_reference, std430, buffer_reference_align = 4) buffer U32s { uint d[]; };",
-        "layout(push_constant) uniform MeshPass { U32s trec, mvo, mto, map; uint has_task; } mp;",
+        "layout(push_constant) uniform MeshPass { U32s trec, mvo, mto, map; uint has_task, output_layout; } mp;",
         "#define trec mp.trec",
         "#define mvo mp.mvo",
         "#define mto mp.mto",
@@ -196,7 +196,73 @@ static void buffers(StBuilder *b, StLines *v) {
     for (size_t k = 0; k < sizeof(lines) / sizeof(*lines); k++)
         st_line(b->c, v, lines[k]);
 }
-StLines st_wrap_head(StBuilder *b, StLines head, int compute) {
+/* head.py mesh_output_cs: the ISBE output attributes in tiles of 32 (Mesa NVK ISBE layout), the per-primitive
+ * components of the passthrough GS header after all vertex tiles. */
+static uint32_t word_at(const unsigned char *p, size_t at) {
+    return p[at] | (uint32_t)p[at + 1] << 8 | (uint32_t)p[at + 2] << 16 | (uint32_t)p[at + 3] << 24;
+}
+static int mask_bit(const uint32_t *m, unsigned k) { return m[k / 32] >> (k % 32) & 1; }
+static unsigned mask_count(const uint32_t *m, unsigned below) {
+    unsigned n = 0;
+    for (unsigned k = 0; k < below; k++)
+        n += (unsigned)mask_bit(m, k);
+    return n;
+}
+int st_mesh_output(StBuilder *b, const Sm86Input *in, StMeshOutput *out) {
+    const unsigned char *ctl = in->control, *gs = in->primitive_header;
+    if (in->control_size < 0x68 || ctl[0x56] != 7 || !b->p->has_sph)
+        return 0;
+    int per_primitive = word_at(ctl, 0x64) != 0;
+    if (per_primitive && !in->primitive_header_size)
+        return 0; /* an older extraction without the header keeps the legacy wrapper (extract.py mesh_control) */
+    unsigned threads = ctl[0x58] | ctl[0x59] << 8, verts = ctl[0x60] | ctl[0x61] << 8,
+             prims = ctl[0x62] | ctl[0x63] << 8;
+    if (threads < 1 || threads > 32 || verts < 1 || verts > 256 || prims < 1 || prims > 256 || ctl[0x5f] != 3)
+        st_fail(b->c, "mesh output shape %u/%u/%u, topology %u", threads, verts, prims, ctl[0x5f]);
+    if (per_primitive && in->primitive_header_size < 80)
+        st_fail(b->c, "missing per-primitive mesh header; extract the shader archive again");
+    uint32_t vm[5], pm[5] = {0};
+    unsigned top = 0;
+    int any_pm = 0;
+    for (unsigned k = 0; k < 5; k++) {
+        vm[k] = b->p->sph[13 + k];
+        if (in->primitive_header_size >= 80)
+            pm[k] = word_at(gs, 52 + 4 * k);
+        any_pm |= pm[k] != 0;
+    }
+    for (unsigned k = 0; k < 160; k++)
+        if (mask_bit(vm, k) || mask_bit(pm, k))
+            top = k + 1;
+    if ((vm[0] >> 12 & 15) != 15 || top > 16 + 4 * 16)
+        st_fail(b->c, "mesh output outside position and supported generics");
+    unsigned vn = mask_count(vm, 160), pn = mask_count(pm, 160), vwords = (verts + 31) / 32 * 32 * vn;
+    out->stride = (top - 12 + 3) / 4 * 4;
+    out->words = vwords + (prims + 31) / 32 * 32 * pn;
+    out->vertices = any_pm ? 3 * prims : verts;
+    out->primitives = prims;
+    StLines stores = {0};
+    for (unsigned k = 0; k < out->stride; k++) {
+        int p = mask_bit(pm, 12 + k);
+        const uint32_t *mask = p ? pm : vm;
+        const char *idx = p ? "p" : "v", *value = "0u";
+        if (mask_bit(mask, 12 + k))
+            value = F("mv[%uu + (%s >> 5u) * %uu + (%s & 31u)]", (p ? vwords : 0) + 32 * mask_count(mask, 12 + k), idx,
+                      32 * (p ? pn : vn), idx);
+        st_line(b->c, &stores, F("    mvo.d[dst + %uu] = %s;", k, value));
+    }
+    const char *write = any_pm ? st_MESH_WRITE_PRIMITIVE : st_MESH_WRITE_VERTEX, *tail = st_MESH_OUTPUT_MAIN;
+    const struct {
+        const char *name, *value;
+    } fill[] = {{"@STORE@", st_join(b->c, &stores, "\n")}, {"@WRITE@", write},
+                {"@VERTS@", F("%u", verts)},               {"@THREADS@", F("%u", threads)},
+                {"@OUTVERTS@", F("%u", out->vertices)},    {"@PRIMS@", F("%u", prims)},
+                {"@STRIDE@", F("%u", out->stride)}};
+    for (size_t k = 0; k < sizeof(fill) / sizeof(*fill); k++)
+        tail = st_replace(b->c, tail, fill[k].name, fill[k].value);
+    out->tail = tail;
+    return 1;
+}
+StLines st_wrap_head(StBuilder *b, StLines head, int compute, const StMeshOutput *mesh) {
     StLines out = {0};
     for (size_t k = 0; k < head.n; k++) {
         st_line(b->c, &out, head.v[k]);
@@ -211,8 +277,8 @@ StLines st_wrap_head(StBuilder *b, StLines head, int compute) {
         if (compute)
             buffers(b, &out);
     } else if (compute) {
-        st_line(b->c, &out, "const uint MESH_PRIMS = 64u;");
-        st_line(b->c, &out, "const uint MV_WORDS = 2176u;");
+        st_line(b->c, &out, F("const uint MESH_PRIMS = %uu;", mesh ? mesh->primitives : 64u));
+        st_line(b->c, &out, F("const uint MV_WORDS = %uu;", mesh ? mesh->words : 2176u));
         st_line(b->c, &out, "#define HAS_TASK (mp.has_task != 0u)");
         st_line(b->c, &out, "#define WG_INDEX (HAS_TASK ? mmap.d[gl_WorkGroupID.x] & 31u : gl_WorkGroupID.x)");
         st_line(b->c, &out, "shared uint tp[1024];");

@@ -20,6 +20,8 @@ class Input(ctypes.Structure):
         ("control_size", ctypes.c_size_t),
         ("constants", ctypes.c_void_p),
         ("constants_size", ctypes.c_size_t),
+        ("primitive_header", ctypes.c_void_p),
+        ("primitive_header_size", ctypes.c_size_t),
         ("stage", ctypes.c_char_p),
         ("flags", ctypes.c_uint),
     ]
@@ -44,7 +46,15 @@ class Translator:
         self.peak_arena = 0
 
     def translate(
-        self, code: bytes, control: bytes, stage: str | None, constants: bytes = b"", *, driver=False, specialize=False
+        self,
+        code: bytes,
+        control: bytes,
+        stage: str | None,
+        constants: bytes = b"",
+        primitive_header: bytes = b"",
+        *,
+        driver=False,
+        specialize=False,
     ):
         import json
 
@@ -55,6 +65,8 @@ class Translator:
             len(control),
             ctypes.cast(constants, ctypes.c_void_p),
             len(constants),
+            ctypes.cast(primitive_header, ctypes.c_void_p),
+            len(primitive_header),
             stage.encode() if stage else None,
             int(specialize) | (2 if driver else 0),
         )

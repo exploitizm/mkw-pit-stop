@@ -3,6 +3,7 @@
 #define SM86_NATIVE_BUILDER_H
 #include "flow.h"
 #include "program.h"
+#include "translate.h"
 #include <string.h>
 typedef struct {
     int a, b;
@@ -70,7 +71,13 @@ const char *st_alu(StBuilder *, const StInsn *);
 StLines st_first_store(StBuilder *, StLines, int *);
 const char *st_int_hints(StBuilder *, const char *, const char *);
 StLines st_declarations(StBuilder *);
-StLines st_wrap_head(StBuilder *, StLines, int);
+/* A mesh program's declared outputs as the compute wrapper stores them (head.py mesh_output_cs). */
+typedef struct {
+    unsigned words, vertices, primitives, stride; /* mv's words; records, triangles and words a record of a group */
+    const char *tail;
+} StMeshOutput;
+int st_mesh_output(StBuilder *, const Sm86Input *, StMeshOutput *); /* 0: no layout, the 32/64 wrapper */
+StLines st_wrap_head(StBuilder *, StLines, int, const StMeshOutput *);
 const char *st_json_add(StBuilder *, const char *, const char *, const char *);
 const char *st_texture(StBuilder *, const StInsn *);
 const char *st_thread(StBuilder *, const StInsn *);
