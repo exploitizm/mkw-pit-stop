@@ -694,6 +694,7 @@ int prepare_draw_ex(VkExec *ex, int prim, int32_t count, int restart, int mesh) 
     VkPipeState s = ex->pipe;
     s.vs = vs, s.fs = fs, s.mesh = msh;
     if (mesh == 2) {   // task/mesh as compute: the draw of the vertices its passes wrote (op_draw_mesh_cs)
+        s.vstream[0].stride = gfx_shader_mesh_output(msh ? msh : vs).vertex_words * 4;
         if (!(s.vs = gfx_shader_mesh_cs_vs())) return 0;
         s.mesh = NULL;
     }

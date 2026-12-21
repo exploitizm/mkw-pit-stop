@@ -33,7 +33,7 @@ sys.path.insert(0, str(ROOT / "tools/shaders"))
 
 import glsl
 from glsl import int_hints
-from extract import sph_stage, trim
+from extract import mesh_control, mesh_primitive_header, sph_stage, trim
 from program import Decoder
 import shaderc_lib
 from shaderc_lib import Shaderc
@@ -118,7 +118,8 @@ def put(path: Path, data: str | bytes) -> None:
 def work(job: tuple[str, str, str, str, bool, str]) -> tuple[str, str]:
     """(sha1, 'ok' or the reason it failed)."""
     sha, stage, shaders, out, full, th = job
-    code = trim(Path(shaders, f"{sha}.code").read_bytes(), stage)  # a no-op on extract.py's output; cuts dumps
+    blob = Path(shaders, f"{sha}.code").read_bytes()
+    code = trim(blob, stage)  # a no-op on extract.py's output; cuts dumps
     # File name = the key the runtime computes (runtime/gfx/nvn/procs/nvn2.c nvn2_program_key): sha256 of the 0xd8-byte
     # control section and the code as extract.py cut it.
     ctl = Path(shaders, f"{sha}.ctl").read_bytes()
@@ -133,28 +134,34 @@ def work(job: tuple[str, str, str, str, bool, str]) -> tuple[str, str]:
         if prev_th == th and (why != "ok" or Path(out, f"{key}.spv").exists()):
             return sha, why
     c1 = Path(shaders, f"{sha}.c1")
+    gsph = Path(shaders, f"{sha}.gsph")
     why, glsl_sum = translate_one(
-        sha, stage, code, key, out, full, ctl, c1.read_bytes() if c1.exists() else b"", prev_sum
+        sha, stage, code, key, out, full, ctl, c1.read_bytes() if c1.exists() else b"", prev_sum,
+        gsph.read_bytes() if ctl[0x56] == 7 and gsph.exists() else mesh_primitive_header(ctl, blob),
     )
     put(done, f"{th}\n{why}\n{glsl_sum}")
     return sha, why
 
 
 def translate_one(
-    sha: str, stage: str, code: bytes, key: str, out: str, full: bool, ctl: bytes, c1: bytes = b"", prev_sum: str = ""
+    sha: str, stage: str, code: bytes, key: str, out: str, full: bool, ctl: bytes, c1: bytes = b"", prev_sum: str = "",
+    gsph: bytes = b"",
 ) -> tuple[str, str]:
     """(verdict, sha256 of the GLSL or "" when there is none)."""
     if _native:
         try:
             src, refl, cs_src = _native.translate(
-                code, ctl, stage, c1, driver=True, specialize=os.environ.get("SM86_SPEC", "0") == "1"
+                code, ctl, stage, c1, gsph, driver=True, specialize=os.environ.get("SM86_SPEC", "0") == "1"
             )
         except NativeError as e:
             return f"unsupported: {e}", ""
     else:
         sph, insns = _dec.program(code, stage)
         try:
-            src, refl = glsl.translate(sph, insns, stage, glsl.compute_shape(ctl) if stage == "cs" else None, c1)
+            src, refl = glsl.translate(
+                sph, insns, stage, glsl.compute_shape(ctl) if stage == "cs" else None, c1,
+                mesh_control=mesh_control(ctl, gsph),
+            )  # fmt: skip
         except glsl.Unsupported as e:
             return f"unsupported: {e}", ""
         except (KeyError, ValueError, IndexError) as e:  # a translator bug in one program must not stop the census

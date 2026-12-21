@@ -7,8 +7,8 @@
 typedef struct {
     uint8_t sha1[20];   // of control + trimmed code: extract.py's file name, the set's key
     char stage[8];      // sph_stage(code) or the BNSH slot's stage or "cs" (index.csv's stage)
-    uint8_t *ctl, *code, *c1;
-    size_t ctl_len, code_len, c1_len;
+    uint8_t *ctl, *code, *c1, *gsph;   // gsph: a mesh program's passthrough GS header
+    size_t ctl_len, code_len, c1_len, gsph_len;
 } ShaderStage;
 
 typedef struct {

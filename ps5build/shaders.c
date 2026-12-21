@@ -118,7 +118,8 @@ static void *worker(void *arg) {
         ShaderStage *s = &w->set->v[w->order[k]];
         char key[65];
         sm86_program_key(s->ctl, s->ctl_len, s->code, s->code_len, key);
-        Sm86Input in = {s->code, s->code_len, s->ctl, s->ctl_len, s->c1, s->c1_len, s->stage, SM86_TRANSLATE_DRIVER};
+        Sm86Input in = {s->code, s->code_len, s->ctl,      s->ctl_len, s->c1,
+                        s->c1_len, s->gsph, s->gsph_len, s->stage,   SM86_TRANSLATE_DRIVER};
         Sm86Output out = {0};
         int ok = sm86_translate(&in, &out), spv = 0;
         if (ok) {

@@ -504,12 +504,13 @@ void vertex_input(const VkPipeState *s, VtxInput *v) {
     int zero = 0;
     memset(v, 0, sizeof *v);
     if (gfx_shader_is_mesh_cs_vs(s->vs)) {   // task/mesh as compute: the vertices its mesh pass wrote, one buffer
+        uint32_t stride = s->vstream[0].stride ? s->vstream[0].stride : MESH_CS_VWORDS * 4;
         for (uint32_t l = 0; l < MESH_CS_VWORDS / 4; l++)
             v->a[v->n_attr++] = (VkVertexInputAttributeDescription2EXT){
                 .sType = VK_STRUCTURE_TYPE_VERTEX_INPUT_ATTRIBUTE_DESCRIPTION_2_EXT, .location = l, .binding = 0,
-                .format = VK_FORMAT_R32G32B32A32_SFLOAT, .offset = 16 * l};
+                .format = VK_FORMAT_R32G32B32A32_SFLOAT, .offset = 16 * l < stride ? 16 * l : 0};
         v->b[v->n_bind++] = (VkVertexInputBindingDescription2EXT){
-            .sType = VK_STRUCTURE_TYPE_VERTEX_INPUT_BINDING_DESCRIPTION_2_EXT, .binding = 0, .stride = MESH_CS_VWORDS * 4,
+            .sType = VK_STRUCTURE_TYPE_VERTEX_INPUT_BINDING_DESCRIPTION_2_EXT, .binding = 0, .stride = stride,
             .inputRate = VK_VERTEX_INPUT_RATE_VERTEX, .divisor = 1};
         return;
     }

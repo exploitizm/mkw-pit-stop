@@ -538,6 +538,9 @@ uint32_t gfx_shader_outputs(const GfxShader *s, GfxShaderIo io[32]) {
 }
 
 int gfx_shader_mesh_kind(const GfxShader *s) { return s ? s->mesh_kind : GFX_MESH_NONE; }
+GfxMeshOutput gfx_shader_mesh_output(const GfxShader *s) {
+    return s && s->mesh_output.vertices ? s->mesh_output : (GfxMeshOutput){32, 64, MESH_CS_VWORDS, 0};
+}
 
 int gfx_shader_cs_of_mesh(const GfxShader *s) { return s && s->cs_of_mesh; }
 

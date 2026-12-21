@@ -280,10 +280,15 @@ static void assemble(StBuilder *b, const Sm86Input *input, const char **source, 
     StLines head_cs = {0};
     const char *tail = "", *tail_cs = NULL;
     if (b->task || b->mesh) {
-        head_cs = st_wrap_head(b, head, 1);
-        head = st_wrap_head(b, head, 0);
+        StMeshOutput mesh = {0};
+        int layout = !b->task && st_mesh_output(b, input, &mesh);
+        head_cs = st_wrap_head(b, head, 1, layout ? &mesh : NULL);
+        head = st_wrap_head(b, head, 0, NULL);
         tail = b->task ? st_TASK_MAIN : st_MESH_MAIN;
-        tail_cs = b->task ? st_TASK_MAIN_CS : st_MESH_MAIN_CS;
+        tail_cs = b->task ? st_TASK_MAIN_CS : layout ? mesh.tail : st_MESH_MAIN_CS;
+        if (layout)
+            b->reflection = st_json_add(b, b->reflection, "mesh_output",
+                                        F("\"%u,%u,%u\"", mesh.vertices, mesh.primitives, mesh.stride));
     }
     for (size_t k = 0; k < search.n; k++) {
         st_line(b->c, &head, search.v[k]);
@@ -352,7 +357,7 @@ int sm86_translate(const Sm86Input *in, Sm86Output *out) {
         return 0;
     }
     if (!in || (in->code_size && !in->code) || (in->control_size && !in->control) ||
-        (in->constants_size && !in->constants))
+        (in->constants_size && !in->constants) || (in->primitive_header_size && !in->primitive_header))
         st_fail(c, "invalid input buffers");
     StProgram p;
     st_program_load(c, &p, in->code, in->code_size, in->control, in->control_size, in->stage);

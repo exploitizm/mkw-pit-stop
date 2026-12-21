@@ -21,7 +21,7 @@ sys.path[:0] = [str(ROOT / "sm86/translate"), str(ROOT / "sm86/translate/fronten
 
 import flow
 import glsl
-from extract import trim
+from extract import mesh_control, trim
 from program import Decoder
 from native_lib import Translator, NativeError
 
@@ -335,10 +335,17 @@ def main():
             sph, insns = dec.program(trim(code, stage), stage)
             c1 = args.shaders / f"{current}.c1"
             constants = c1.read_bytes() if c1.exists() else b""
+            gs = args.shaders / f"{current}.gsph"
+            gsph = gs.read_bytes() if gs.exists() else b""
             for driver in (False, True):
                 try:
                     src, refl = glsl.translate(
-                        sph, insns, stage, glsl.compute_shape(ctl) if stage == "cs" else None, constants
+                        sph,
+                        insns,
+                        stage,
+                        glsl.compute_shape(ctl) if stage == "cs" else None,
+                        constants,
+                        mesh_control=mesh_control(ctl, gsph),
                     )
                     cs = refl.get("cs_glsl")
                     if driver:
@@ -351,7 +358,7 @@ def main():
                     ref = {"error": str(e)}
                 try:
                     src, refl, cs = translator.translate(
-                        code, ctl, stage, constants, driver=driver, specialize=glsl.core.SPEC_ON
+                        code, ctl, stage, constants, gsph, driver=driver, specialize=glsl.core.SPEC_ON
                     )
                     got = {"glsl": src, "reflection": refl, "compute_glsl": cs}
                 except NativeError as e:

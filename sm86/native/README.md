@@ -65,7 +65,7 @@ uv run tools/shaders/translate.py --native --no-validate --out build/native-spir
 accept `--library` or `--native-library`. `emit_constants.py` is an explicit maintenance tool over game-free Python
 helper strings and the LOP3 expression algorithm. Neither building nor translating invokes it.
 
-`translate.h` exposes `sm86_translate(const Sm86Input *, Sm86Output *)`: code, control and optional `.c1` buffers
+`translate.h` exposes `sm86_translate(const Sm86Input *, Sm86Output *)`: code, control and optional `.c1` and `.gsph` buffers
 in; independently allocated, NUL-terminated GLSL, reflection JSON and optional task/mesh compute GLSL out. A NULL
 stage detects SPH or defaults to compute; callers with an index use its stage. `SM86_TRANSLATE_DRIVER` includes
 integer hints and `cs_table`, and separates the compute variant exactly as `tools/shaders/translate.py` does.

@@ -17,6 +17,7 @@ struct GfxShader {
     // Reflection (reflect(), once per shader before it enters the cache)
     int stage;                                             // GFX_STAGE_*
     int mesh_kind;                                         // GFX_MESH_*: task and mesh programs count as GFX_STAGE_VS
+    GfxMeshOutput mesh_output;
     uint8_t cs_table[5];   // NVN2 compute c0 table: uniform, storage, texture, image counts; push constant words before
                                                            // entries (control +0xb1/+0xb2/+0xb3/+0xb6); see cs_res
     int cs_known;                                          // cs_table read from the program's control

@@ -21,7 +21,7 @@ sys.path[:0] = [str(ROOT / "sm86/translate"), str(ROOT / "sm86/translate/fronten
 sys.path.insert(0, str(ROOT / "tools/shaders"))
 
 import glsl
-from extract import trim
+from extract import mesh_control, trim
 from program import Decoder
 from translate import translator_hash
 from native_lib import NativeError, Translator
@@ -43,12 +43,17 @@ def one(row: tuple[str, str]) -> tuple[str, str]:
     shaders = _shaders
     code = trim((shaders / f"{sha}.code").read_bytes(), stage)
     ctl = (shaders / f"{sha}.ctl").read_bytes()
+    gs = shaders / f"{sha}.gsph"
+    gsph = gs.read_bytes() if gs.exists() else b""
     try:
         if _native:
-            src, refl, _ = _native.translate(code, ctl, stage, specialize=os.environ.get("SM86_SPEC", "0") == "1")
+            src, refl, _ = _native.translate(
+                code, ctl, stage, primitive_header=gsph, specialize=os.environ.get("SM86_SPEC", "0") == "1"
+            )
         else:
             sph, insns = _dec.program(code, stage)
-            src, refl = glsl.translate(sph, insns, stage, glsl.compute_shape(ctl) if stage == "cs" else None)
+            shape = glsl.compute_shape(ctl) if stage == "cs" else None
+            src, refl = glsl.translate(sph, insns, stage, shape, mesh_control=mesh_control(ctl, gsph))
         out = src + json.dumps(refl, sort_keys=True)
     except NativeError as e:
         out = f"Unsupported: {e}"
