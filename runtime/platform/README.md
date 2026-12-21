@@ -21,6 +21,7 @@
 | `ps5_loader_io.c` | PS5 loader file reads, paths, clock and shell exit (which first releases the adaptive triggers) |
 | `ps5_recv.c`, `ps5_recv.h` | PS5 placeholder TCP receiver (`PIT1` on port 19913), strict path validation under `/app0`, SHA-256 atomic file writes, large files the builder uploads by FTP checked and put in place (`PIT1A`), `.pitstop-manifest.tsv` delta checks, console IP query (`sceNetCtlGetInfo`), and after a clean ProsperoStore update the game files, saves and `mkw.ini` moved back from `prosperostore/previous/PPSA99193` (`ps5_store_restore`); where the game is (`ps5_game_dir`: the title folder, `pitstop-game-dirs.txt`'s folders) and its RomFS (`ps5_game_romfs`: the package `pitstop-romfs.txt` names, `romfs.nup`, `romfs/`) |
 | `ps5_mutex.c` | PS5 loader reader and writer locks over pthreads |
+| `ps5_memcmp.c`, `memcmp_avx2.h` | PS5: `memcmp` with AVX2 for the whole title, RADV included (`MKW_PS5_MEMCMP` 0/1/ab; the final link wraps the name, so the console's stays callable), and the boot's timing of both; the header is the pure part |
 | `ps5_threads.c`, `ps5_fiber.c`, `fiber_x86.h` | PS5 host threads, CPU timing, and System V fibers |
 | `ps5_sys.c` | PS5 POSIX file writes, system/load stubs, zstd tracer no-ops, and the title heap's stats, trim and segment size (`plat_heap_guard`, `MKW_HEAP_GRAIN`) |
 | `heap_grain.h` | `MKW_HEAP_GRAIN`'s policy: the PS5 title heap's segment size from the largest free area of direct memory (pure, checked by `tests/ps5/test_ps5_heap_grain.py`) |

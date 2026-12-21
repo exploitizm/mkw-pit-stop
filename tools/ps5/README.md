@@ -63,7 +63,7 @@ build and only after a collision returns `EEXIST` and preserves the probe's mark
 | `cache_db_test.c` | The test program `cache_db_test.py` builds: one writer thread with slowed writes, timed lookups (a miss over every part, a hit in the part being written) on the main thread |
 | `ps5_mesa-linear-alloc-null.patch` | RADV patch: `linear_alloc_child` (`src/util/ralloc.c`) and the threaded layer return NULL for a missing context instead of asserting |
 | `ps5_mesa-prt-sparse-arena.patch` | RADV patch: A dedicated 128 GiB PRT aperture above the 256 GiB direct-memory region (`radv_ps5_platform.c`), so unbound sparse tiles read zero without backing a shared zero block |
-| `ps5_mesa-heap-usage-once.patch` | RADV patch: `radv_query_heap_info` reports the driver's allocations as visible VRAM only: the APU budget added them as VRAM and visible VRAM, twice (heapUsage 10,966 of 7,808 MiB with ~4.5 GiB in VMA), and our headroom thread stopped allocating ahead |
+| `ps5_mesa-available-no-walk.patch` | RADV patch: the pool's available memory (`radv_ps5_platform.c`) is the kernel's largest free range again, one system call. The pinned revision walks every allocation of the pool for it (thousands of calls) once a second, on whichever thread asks VMA for the budget, the replay included |
 | `ps5_mesa-sync-wait-monotonic.patch` | RADV patch: The queue's sync condition variable runs on `CLOCK_MONOTONIC` (Mesa's `u_cnd_monotonic`), the clock of `os_time_get_nano()` and of `radv_ps5_sync_wait_many`'s deadlines: as a C11 `cnd_t` (`CLOCK_REALTIME`) its 1 ms poll returned at once and spun; a first fix giving it a realtime deadline (`timespec_get`) made the poll last up to ~1 s on the PS5 and the game stalled in steps of ~960 ms (run regioncopy, 16/11/2026) |
 | `ps5_mesa-videoout-acquire-monotonic.patch` | RADV patch: VideoOut's condition variable (`wsi_common_videoout.c`) runs on `CLOCK_MONOTONIC` too: the acquire's 20 ms wait for a free buffer got a monotonic deadline on a `CLOCK_REALTIME` C11 `cnd_t`, returned at once and spun on the lock the flip thread needs; frames waited out the 1 s acquire timeout and were skipped (stalls in ~960 ms steps, runs memgrow2 to mono, 16/11/2026) |
 
@@ -161,7 +161,7 @@ template's own dependencies.
 | --- | --- |
 | [PS5_VulkanTemplate](https://github.com/mihawk-99/PS5_VulkanTemplate) | `91179df760df1e6c6f2d4d172bc435319d79ff3c` |
 | [PS5_Vulkan](https://github.com/mihawk-99/PS5_Vulkan) | `7f492b4c6f67a4e8c8c67a4272cfeef22abea9cc` |
-| [PS5_Mesa](https://github.com/mihawk-99/PS5_Mesa) | `0f86253f674c425052948eb3cb116c81e646a734` |
+| [PS5_Mesa](https://github.com/mihawk-99/PS5_Mesa) | `25771336e69cad54f8d8a6dacdfa198fd00cf9a9` |
 | [PS5_PayloadSDK](https://github.com/mihawk-99/PS5_PayloadSDK) | `611893fc25ef3e138f5bc2c90d829d8b58174cd2` checked out, with `b83202be73e930050e00de0f1b4d9ec46c0391bf` also available in its history |
 
 From the MKW repository, with `stack` set to the absolute path of that directory, prepare the local dependencies and
@@ -175,7 +175,7 @@ git -C "$stack/PS5_PayloadSDK" fetch origin b83202be73e930050e00de0f1b4d9ec46c03
     cd "$stack/PS5_Vulkan"
     bash tools/setup-native-dependencies.sh
     make || { test -x build/host/ps5-native-tool && test -s runtime/libc.prx; }
-    PS5_MESA_REVISION=0f86253f674c425052948eb3cb116c81e646a734 bash tools/build-radv.sh release
+    PS5_MESA_REVISION=25771336e69cad54f8d8a6dacdfa198fd00cf9a9 bash tools/build-radv.sh release
 )
 uv run python tools/ps5/build_smoke.py --stack "$stack"
 ```

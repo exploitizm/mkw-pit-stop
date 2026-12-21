@@ -463,6 +463,26 @@ static void tsc_clock_placement(void) {
     applied = on;
 }
 
+static void memcmp_line(const char *line) { rt_log("%s", line); }
+
+// MKW_PS5_MEMCMP=1: every memcmp of the title, RADV's too, with AVX2 instead of the console's (ps5_memcmp.c); "ab": in
+// the B blocks. Both are timed once in the log. On in the PS5 profile (cfg.c has the A/B).
+static void memcmp_placement(void) {
+    static int mode = -1, applied = -1;
+    if (mode < 0) {
+        mode = rt_knob("PS5_MEMCMP", "0");
+        if (plat_memcmp_mode(RT_KNOB_ON(mode)) < 0) mode = 0, applied = 0;
+        else if (mode) {
+            rt_log("cpu: AVX2 memcmp%s (MKW_PS5_MEMCMP)", mode == 2 ? " in the B blocks" : "");
+            plat_memcmp_probe(memcmp_line);
+        }
+    }
+    int on = RT_KNOB_ON(mode);
+    if (on == applied) return;
+    if (applied >= 0) plat_memcmp_mode(on);
+    applied = on;
+}
+
 static void pw_batch_placement(void) {
     static int mode = -1, applied = -1;
     if (mode < 0) {
@@ -778,6 +798,7 @@ void perf_present(uint64_t frame) {
     cpu_placement();
     prio_placement();
     tsc_clock_placement();
+    memcmp_placement();
     pw_batch_placement();
     pw_hot_placement();
     pw_fault_batch_placement();

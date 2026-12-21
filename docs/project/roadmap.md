@@ -9,6 +9,7 @@ what already shipped is in the [CHANGELOG](../../CHANGELOG.md).
 ## 1. Nothing hangs the GPU
 
 - GPU hangs on some AMD drivers: upload batches are split; breadcrumbs and `VK_EXT_device_fault` are in place to find the cause of the rest.
+- Rare GPU hangs on the base PS5: RADV now has that GPU's hardware workarounds (`tools/ps5/build_smoke.py` `MESA`); whether they were the cause needs many more races.
 - Less GPU memory: races run in 4 GiB with every texture; sparse tiles above 768 MiB are next.
 
 ## 2. The picture as on the console
@@ -24,7 +25,7 @@ what already shipped is in the [CHANGELOG](../../CHANGELOG.md).
 ## 4. 60 fps in races
 
 - A race frame is a chain: the game's frame, then the Vulkan back end records its big submit, then the GPU runs it. Recording is on the critical path, so it needs less CPU.
-- Done: recording overlapped with the game, submits on their own thread, AMD GPU clocks held on Linux, waits by address, hybrid-CPU core placement, the shadow write-back compared with AVX2.
+- Done: recording overlapped with the game, submits on their own thread, AMD GPU clocks held on Linux, waits by address, hybrid-CPU core placement, the shadow write-back compared with AVX2, the sweeps of recording copies cut into slices.
 - Next: recording in parallel (the texture lock has to be split first), the fence's completion work, the kernel's global lock, Windows hybrid-CPU placement. Profile-guided optimization of the game's code was tried ([#722](https://github.com/adriadam10/mkw-recomp/pull/722)) and gained nothing measurable on a Radeon 660M.
 
 ## 5. Loading and the player's side
