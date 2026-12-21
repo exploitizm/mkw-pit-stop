@@ -297,11 +297,36 @@ def test_parse_bench_log_crash_and_long_frame():
 
 
 # ---- baselines
+def sample_baselines() -> dict:
+    """The file as it was before the first release run, 1.8.0 alone measured: the repository's own changes with every
+    release (--update-baselines), so tests that need given numbers cannot read it."""
+    return {
+        "schema": 1,
+        "note": "test",
+        "versions": {
+            "1.0.0": None,
+            "1.8.0": {
+                "release": "pre-release-T-022",
+                "date": "2026-12-07",
+                "avg_fps": 59.7,
+                "low_1pct_fps": 44.9,
+                "low_01pct_fps": 29.5,
+                "frames_over_33ms": 94,
+                "frames_over_50ms": 29,
+                "worst_frame_ms": 114.5,
+                "free_min_mib": 467,
+                "largest_min_mib": 272,
+                "oom_reliefs": 0,
+                "crashes": 0,
+            },
+            "1.9.0": None,
+        },
+    }
+
+
 def test_repo_baselines_valid():
-    data = rv.load_baselines()
-    assert rv.validate_baselines(data) == []
-    assert data["versions"]["1.0.0"] is None and data["versions"]["1.9.0"] is None
-    assert data["versions"]["1.8.0"]["avg_fps"] == 59.7
+    assert rv.validate_baselines(rv.load_baselines()) == []
+    assert rv.validate_baselines(sample_baselines()) == []
 
 
 @pytest.mark.parametrize(
@@ -317,13 +342,13 @@ def test_repo_baselines_valid():
     ],
 )
 def test_baselines_schema_rejects(mutate):
-    data = rv.load_baselines()
+    data = sample_baselines()
     mutate(data)
     assert rv.validate_baselines(data)
 
 
 def test_baselines_with_results():
-    data = rv.load_baselines()
+    data = sample_baselines()
     res = {"1.9.0": {"metrics": rv.parse_bench_log(LOG, "result")}}
     res["1.9.0"]["gate"] = rv.evaluate_gate(res["1.9.0"]["metrics"], None)
     out = rv.baselines_with(data, "0.5.0", res, "2026-12-09")
@@ -337,7 +362,7 @@ def test_baselines_with_results():
 
 # ---- the summary
 def test_summary(tmp_path):
-    base = rv.load_baselines()
+    base = sample_baselines()
     m180 = rv.parse_bench_log(LOG.replace("fps=59.7", "fps=60.3"), "result")
     m190 = rv.parse_bench_log(LOG, "result")
     results = {
