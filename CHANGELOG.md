@@ -5,6 +5,38 @@ Each version's section is that release's notes: `tools/build/notes.py` puts it i
 section has a summary paragraph, `### Changes` (each with its issue, #N), `### Tested` (what was run from the packages
 before publishing) and optionally `### Known issues`.
 
+## ps5-0.5.1
+
+**Mario Kart World: Pit Stop** (`PPSA99193`) 0.5.1 fixes the crashes in 3- and 4-player cups, draws kart smoke and skid marks whole, and makes split screen faster. Nothing of the game is in the release.
+
+### Changes
+
+- **3- and 4-player cups no longer run out of memory** (#119). A large course file or a recording that finds no single free area of memory is now put together from several smaller ones, small render targets give their memory back between races, and a refused allocation waits for the game's caches to shrink instead of ending the title (#132). The first start after an update, which compiles the shaders again, keeps less memory for itself.
+- A command buffer that runs out of memory while it is recorded is recorded again (#122).
+- **Kart smoke and skid marks** are drawn whole; most of each was missing (#121).
+- **Faster split screen:** the GPU keeps its cache across most of a frame's barriers and submissions cost less (#124), compute results are written back off the game's main thread (#125), and the queue order is built faster (#118). In 4-player races on 1.9.0: about 2.4 ms a frame from #124's barriers and 0.9 ms from #125. 4 players still run under 30 fps.
+- **1.9.0: the pause between races is shorter.** Scoring the next race's roads took about 175 ms on one thread (#123).
+- Newer RADV driver with the base PS5 GPU's workarounds, and a faster `memcmp` (#120).
+- Local Wireless no longer crashes on 1.9.0 (#129, thanks to dupuishugo80).
+
+### Tested
+
+The release benchmark (`tools/ps5/release_verify.py`) was not run for 0.5.1, and this exact build has not been played on a console. The changes were tested separately, most of them on a base PS5 while they were made.
+
+- **#119's fix**, with earlier builds of it on 1.9.0 (22/12): 3 players finished the Shell Cup twice, once from empty shader caches, and the Special Cup. Without it the same cups crashed after 8 to 10 minutes. Its port to this release was checked on a PC only: the test suites, the graphics probes on a Linux build, and a PS5 build whose translated code matches its object files.
+- **#124 and #125**: 4-player races on 1.9.0.
+- **#123**: 1.9.0, the pause between races.
+
+Not run: a 4-player cup, 1 or 2 players with the smaller render target reserve that #119's fix brings, 1.0.0 and 1.8.0 on a console, Build on this PS5 with this release's placeholder, the builder packages on a clean Windows or Linux PC, an update through ProsperoStore.
+
+### Known issues
+
+- Split screen with 3 or 4 players is heavy; the race keeps its speed at a lower frame rate.
+- Flickering on snow and desert courses has been reported (#130) and is not yet explained.
+- Rest Mode with the game running has not been tested.
+- A dump on a USB drive must stay connected whenever you play a game built from it.
+- Online play has been tested only on loopback, not between homes.
+
 ## ps5-0.5.0
 
 **Mario Kart World: Pit Stop** (`PPSA99193`) 0.5.0 adds game version 1.9.0 and makes the DualSense a full PS5 controller: HD haptics and the pad speaker, adaptive triggers, gyro steering and a light bar that follows the race, for up to four players. Pit Stop can now browse and install GameBanana mods, back up and restore saves, and show trophies as system notifications. The game pauses cleanly behind the Home menu. Knockout Tours run with far fewer slow frames and no longer run out of memory in the benchmark. Nothing of the game is in the release.
