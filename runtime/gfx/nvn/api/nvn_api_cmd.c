@@ -126,7 +126,7 @@ static void cmd_reserve(cmd_t *o, size_t need) {
     if (!cap) cap = 64 << 10;
     while (used + need + OP_RESERVE > cap) cap *= 2;
     uint64_t t0 = lg_t0();
-    uint8_t *b = realloc(o->seg, cap);
+    uint8_t *b = plat_realloc_wait(o->seg, cap);
     lg_end(PERF_LG_NVN_ALLOC, t0);
     if (!b)  // a few MiB at most: only a process out of memory refuses it (#749, #773: Windows, RAM and page file used up)
         rt_fatal("nvn: command recording buffer of %zu bytes: the system is out of memory (turn on the Windows page file "
@@ -1437,7 +1437,7 @@ void nvn_submit_prepare_async(const uint64_t *handles, uint64_t *out, int n) {
         out[i] = handles[i];
         if (((pf->used_at > replayed && pf->used_at != now) || copy_held(pf)) && pf->deferred != 1) {
             size_t sz = copy_size(pf);
-            copy_prefix *cl = malloc(sz);
+            copy_prefix *cl = plat_realloc_wait(NULL, sz);
             if (!cl) rt_fatal("nvn: out of memory (recording clone, %zu bytes)", sz);
             memcpy(cl, pf, sz);
             cl->magic = 0;   // not a live handle: the game never sees it
@@ -1470,7 +1470,7 @@ uint64_t nvn_submit_count(void) { return __atomic_load_n(&nsubmits, __ATOMIC_REL
 // before its own replay read it (PS5 qp-ab-20261117-135512: "corrupt command record ... op 24 size 0" at the first B
 // block). One submission later, the replay of whatever comes after them frees them.
 uint64_t nvn_stream_handle_open(size_t n, uint8_t **ops) {
-    copy_prefix *pf = malloc(sizeof *pf + n + 16);
+    copy_prefix *pf = plat_realloc_wait(NULL, sizeof *pf + n + 16);   // (several MiB with 3-4 players: issue 119)
     if (!pf) rt_fatal("nvn: out of memory (queue order stream, %zu bytes)", n);
     *pf = (copy_prefix){.bytes = n + 16, .deferred = 1};
     uint8_t *p = (uint8_t *)(pf + 1);

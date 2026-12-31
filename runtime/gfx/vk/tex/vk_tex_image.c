@@ -679,6 +679,17 @@ void vk_tex_pool_stop(void) {
 #define RT_BLOCK (32ull << 20)
 #endif
 static VmaPool rt_pools[VK_MAX_MEMORY_TYPES];
+// MKW_RT_SMALL (default 0, 1 in the PS5 profile): targets of RT_SMALL_MAX or less out of rt_pool's large blocks: those over
+// RT_SMALL_OWN each in memory of its own size, the rest packed in blocks of RT_SMALL_BLOCK, none kept. A block goes back to the system only once it is
+// empty: with 4 players (10-21/12/2026, 1.9.0) rt_pool held 11-14 blocks, 704-896 MiB, for 39-50 live targets of
+// 104-137 MiB, 7-12 of the blocks under a quarter full, and nothing evicts a render target. 3 players ran out of memory
+// in the third race (issue 119). The dynamic resolutions' targets are 4-15 MiB, the large ones 19-56.
+// Packing them all in 32 MiB blocks was not enough (3 players, 22/12/2026): the race's start has 146 targets, the 39 that
+// live on (104 MiB) lay scattered over 13 blocks, 11 of them under a quarter full, and the pools held 640 MiB all race.
+#define RT_SMALL_MAX (16ull << 20)
+#define RT_SMALL_OWN (2ull << 20)
+#define RT_SMALL_BLOCK (8ull << 20)
+static VmaPool rt_small_pools[2][VK_MAX_MEMORY_TYPES];   // rt_lock; [1]: memory of their own (no blocks, for the counts)
 static int rt_blocks = -1, rt_reserved;     // rt_lock (rt_reserved: minBlockCount kept for the first type only)
 static PlatMutex rt_lock = PLAT_MUTEX_INIT;
 static _Thread_local int tl_mir_got;       // the last vma_image placed its image in mir_pool (Tex.mir)
@@ -710,6 +721,30 @@ static VmaPool mir_pool(VkCtx *c, uint32_t type) {
     return p;
 }
 #endif
+
+static int rt_small_on(void) {
+    static int k = -1;
+    if (k < 0) {
+        k = rt_knob("RT_SMALL", "0") > 0;
+        if (k) rt_log("vk: render targets of %llu to %llu MiB in memory of their own, smaller ones in blocks of %llu MiB "
+                      "(MKW_RT_SMALL)", (unsigned long long)(RT_SMALL_OWN >> 20), (unsigned long long)(RT_SMALL_MAX >> 20),
+                      (unsigned long long)(RT_SMALL_BLOCK >> 20));
+    }
+    return k;
+}
+
+static VmaPool rt_small_pool(VkCtx *c, uint32_t type, int own) {
+    plat_mutex_lock(&rt_lock);
+    VmaPool p = rt_small_pools[own][type];
+    if (!p) {
+        // (VMA takes dedicated memory only in a pool without a block size)
+        VmaPoolCreateInfo pi = {.memoryTypeIndex = type, .blockSize = own ? 0 : RT_SMALL_BLOCK};
+        if (vmaCreatePool(c->vma, &pi, &p) != VK_SUCCESS) p = NULL;
+        rt_small_pools[own][type] = p;
+    }
+    plat_mutex_unlock(&rt_lock);
+    return p;
+}
 
 static VmaPool rt_pool(VkCtx *c, uint32_t type) {
     plat_mutex_lock(&rt_lock);
@@ -745,6 +780,10 @@ static void rt_reserve_stop(void) {
     plat_mutex_lock(&rt_lock);
     for (uint32_t i = 0; i < VK_MAX_MEMORY_TYPES; i++)
         if (rt_pools[i]) vmaDestroyPool(vk_ctx()->vma, rt_pools[i]), rt_pools[i] = NULL;
+    for (int own = 0; own < 2; own++)
+        for (uint32_t i = 0; i < VK_MAX_MEMORY_TYPES; i++)
+            if (rt_small_pools[own][i])
+                vmaDestroyPool(vk_ctx()->vma, rt_small_pools[own][i]), rt_small_pools[own][i] = NULL;
     rt_blocks = -1, rt_reserved = 0;
     plat_mutex_unlock(&rt_lock);
 #ifdef MKW_PS5_NATIVE
@@ -755,20 +794,24 @@ static void rt_reserve_stop(void) {
 #endif
 }
 
+// (rt_pool's with its small targets' pools, MKW_RT_SMALL)
 void tex_pool_stats(VmaDetailedStatistics out[3]) {
     memset(out, 0, 3 * sizeof *out);
     VkCtx *c = vk_ctx();
     if (!c) return;
     for (uint32_t i = 0; i < VK_MAX_MEMORY_TYPES; i++) {
-        VmaPool p[3] = {NULL, __atomic_load_n(&rt_pools[i], __ATOMIC_ACQUIRE), NULL};
+        VmaPool p[5] = {NULL, __atomic_load_n(&rt_pools[i], __ATOMIC_ACQUIRE), NULL,
+                        __atomic_load_n(&rt_small_pools[0][i], __ATOMIC_ACQUIRE),
+                        __atomic_load_n(&rt_small_pools[1][i], __ATOMIC_ACQUIRE)};
 #ifdef MKW_PS5_NATIVE
         p[0] = __atomic_load_n(&mir_pools[i], __ATOMIC_ACQUIRE);
 #endif
         if (!i) p[2] = __atomic_load_n(&tex_pool, __ATOMIC_ACQUIRE);
-        for (int k = 0; k < 3; k++) {
-            if (!p[k]) continue;
+        for (int j = 0; j < 5; j++) {
+            if (!p[j]) continue;
+            int k = j >= 3 ? 1 : j;
             VmaDetailedStatistics d;
-            vmaCalculatePoolStatistics(c->vma, p[k], &d);
+            vmaCalculatePoolStatistics(c->vma, p[j], &d);
             out[k].statistics.blockCount += d.statistics.blockCount;
             out[k].statistics.blockBytes += d.statistics.blockBytes;
             out[k].statistics.allocationBytes += d.statistics.allocationBytes;
@@ -792,15 +835,32 @@ static int tex_ps5_dedicated_on(void) {
 #endif
 }
 
+// The memory an image of ci takes (0 if it cannot be made).
+static VkDeviceSize image_bytes(VkCtx *c, const VkImageCreateInfo *ci) {
+    VkImage probe;
+    if (vkCreateImage(c->device, ci, NULL, &probe) != VK_SUCCESS) return 0;
+    VkMemoryRequirements mr;
+    vkGetImageMemoryRequirements(c->device, probe, &mr);
+    vkDestroyImage(c->device, probe, NULL);
+    return mr.size;
+}
+
 VkResult vma_image(VkCtx *c, const VkImageCreateInfo *ci, const VmaAllocationCreateInfo *ai, VkImage *img,
                    VmaAllocation *alloc) {
     tl_mir_got = tl_rt_got = 0;
     VmaPool pool = __atomic_load_n(&tex_pool, __ATOMIC_ACQUIRE);
     uint32_t type;
     if (tl_rt && !ai->pool && vmaFindMemoryTypeIndexForImageInfo(c->vma, ci, ai, &type) == VK_SUCCESS) {
-        VmaPool rp = rt_pool(c, type);
         VmaAllocationCreateInfo pa = *ai;
-        pa.pool = rp;
+        if (rt_small_on()) {
+            VkDeviceSize n = image_bytes(c, ci);
+            if (n > RT_SMALL_OWN) pa.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
+            if (n && n <= RT_SMALL_MAX && (pa.pool = rt_small_pool(c, type, n > RT_SMALL_OWN)) &&
+                vmaCreateImage(c->vma, ci, &pa, img, alloc, NULL) == VK_SUCCESS)
+                return tl_rt_got = 1, VK_SUCCESS;   // (else rt_pool's holes)
+        }
+        VmaPool rp = rt_pool(c, type);
+        pa.pool = rp, pa.flags = ai->flags;
         if (rp && vmaCreateImage(c->vma, ci, &pa, img, alloc, NULL) == VK_SUCCESS) return tl_rt_got = 1, VK_SUCCESS;
     }
 #ifdef MKW_PS5_NATIVE
@@ -834,16 +894,6 @@ VkResult vma_image(VkCtx *c, const VkImageCreateInfo *ci, const VmaAllocationCre
 }
 
 // defer_init: the caller records the image's first transition (init_image or alias_copy).
-
-// The memory an image of ci takes (0 if it cannot be made).
-static VkDeviceSize image_bytes(VkCtx *c, const VkImageCreateInfo *ci) {
-    VkImage probe;
-    if (vkCreateImage(c->device, ci, NULL, &probe) != VK_SUCCESS) return 0;
-    VkMemoryRequirements mr;
-    vkGetImageMemoryRequirements(c->device, probe, &mr);
-    vkDestroyImage(c->device, probe, NULL);
-    return mr.size;
-}
 
 // RADV's GFX9 addrlib (Vega/Renoir and the rest of the pre-RDNA chips) raises SIGTRAP inside vkCreateImage when this
 // image carries COLOR_ATTACHMENT: the decision, free of Vulkan, is vk_tex_gfx9.c's.

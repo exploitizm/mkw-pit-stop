@@ -13,6 +13,7 @@ struct PlatFile { FILE *f; };
 
 void plat_mutex_lock(PlatMutex *m) { (void)m; }
 void plat_mutex_unlock(PlatMutex *m) { (void)m; }
+void *plat_realloc_wait(void *p, size_t n) { return realloc(p, n); }
 void rt_log(const char *fmt, ...) { (void)fmt; }
 
 int plat_file_exists(const char *path) {

@@ -303,7 +303,8 @@ controller and ends the title at the finish. Unless set otherwise, it uses `QUIC
 `SKIP_MOVIES = 1`. The game's own Smart Steering and Auto-Accelerate drive (switched on in `Play/account.sav` when the
 game opens it). `tt`: the same time trial, from its ReadyRace to its save at the finish. `gp`: the first cup with every
 default choice, A pressed every 1.5 s through the menus, the races and the results, from the first race to the cup's
-ending movie (`Movie/EdEmblem_*`). `BENCH_MAX` seconds (0: 300 for tt, 1800 for gp) end a run that never gets there.
+ending movie (`Movie/EdEmblem_*`). `BENCH_MAX` seconds (0: 300 for tt, 1800 for gp) end a run that never gets there. In split screen
+add `--set BENCH_DRIVE_ALL=1` for a whole cup: a race ends only when every player has finished.
 Each save write and movie in the window is a `bench: mark` line, and save writes split the window into segments with
 their own numbers (whether they fall between a Grand Prix's races is for the first run to show). The log then gets:
 

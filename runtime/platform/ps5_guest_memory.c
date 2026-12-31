@@ -637,6 +637,30 @@ void plat_mem_oom_stats(uint64_t out[3]) {
     out[2] = __atomic_load_n(&oom_stops, __ATOMIC_RELAXED);
 }
 
+// The same wait for the runtime's own large blocks: the title heap is direct memory too (ps5_sys.c), and its malloc
+// needs one free area as large as the block. Issue 119 (ps5-0.5.0, 3 players, third race): the queue order's 7.1 MiB
+// copy of a held submission was refused with 23 MiB free in areas of 1 MiB, and the game stopped at once.
+#ifndef OOM_REALLOC
+#define OOM_REALLOC realloc
+#else
+void *OOM_REALLOC(void *p, size_t n);   // (the host test's, which refuses on demand)
+#endif
+void *plat_realloc_wait(void *p, size_t n) {
+    void *q = OOM_REALLOC(p, n);
+    void (*oh)(uint64_t) = __atomic_load_n(&oom_hook, __ATOMIC_ACQUIRE);
+    if (q || !n || !oh || __atomic_load_n(&oom_wait_on, __ATOMIC_ACQUIRE) != 1) return q;
+    uint64_t w0 = plat_now_ns();
+    __atomic_add_fetch(&oom_waits, 1, __ATOMIC_RELAXED);
+    for (int i = 0; !q && i < OOM_TRIES; i++) {
+        oh(n);
+        usleep(OOM_SLEEP_US);
+        q = OOM_REALLOC(p, n);
+    }
+    __atomic_add_fetch(&oom_wait_ns, plat_now_ns() - w0, __ATOMIC_RELAXED);
+    if (!q) __atomic_add_fetch(&oom_stops, 1, __ATOMIC_RELAXED);
+    return q;
+}
+
 // dctx: a decompression context the caller already holds (and gives back itself), -1 to take one here
 static bool back_unit_locked_dc(Ps5MixedBlock *unit, RangeKind kind, int in_signal, int cause, int dctx) {
     if (unit->backing.committed) return true;

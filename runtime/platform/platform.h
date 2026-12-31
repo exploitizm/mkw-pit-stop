@@ -451,6 +451,10 @@ void plat_mem_pack_collect(void);                  // frees the blobs of units u
 void plat_mem_oom_hook(void (*fn)(uint64_t need));
 void plat_mem_oom_wait_mode(int on);
 void plat_mem_oom_stats(uint64_t out[3]);
+// realloc (malloc with p NULL) for the runtime's own large blocks: refused, it asks for relief and retries as that
+// fault does (PS5 with MKW_OOM_WAIT; elsewhere realloc alone). NULL, p untouched, once the tries are over. Not under a
+// lock the memory governor takes (tex_lock, the upload's cmd_lock, a shadow's).
+void *plat_realloc_wait(void *p, size_t n);
 // One line for the census: what is packed now, and the packs, unpacks and skips since the last call (which resets
 // them); "" when nothing was ever packed.
 void plat_mem_pack_summary(char *out, size_t cap);
@@ -751,11 +755,15 @@ void plat_mem_info(float *used_mb, float *total_mb, float *proc_mb);
 void plat_process_memory(uint64_t *resident, uint64_t *private_bytes);
 // Hands the C heap's free pages back to the system after a large release of small blocks.
 void plat_heap_trim(void);
-int plat_heap_trim_available(void);   // PS5: the SDK has ps5_heap_trim (ps5_sys.c); 1 elsewhere
 // PS5 (MKW_HEAP_GRAIN, heap_grain.h): sets the title heap's segment size from the largest free area of direct memory,
 // so it can still grow when that area is under the SDK's 16 MiB. 1 when it changed (note says how), -1 when refused, else
 // 0; does nothing elsewhere.
 int plat_heap_guard(uint64_t largest, char *note, size_t cap);
+// PS5 (MKW_HEAP_PIECES, ps5_heap_pieces.c): a heap block no single free area of direct memory holds is mapped from several
+// (1) or refused (0); returns what it was. Stats: bytes mapped so, their pieces, blocks made, blocks refused. Elsewhere
+// nothing, and zeros.
+int plat_heap_pieces_mode(int v);
+void plat_heap_pieces_stats(uint64_t out[4]);
 // The C heap in bytes: in use, free inside it, and what it has mapped (all arenas); 0 when unknown (Windows).
 void plat_heap_stats(uint64_t *in_use, uint64_t *free_bytes, uint64_t *mapped);
 

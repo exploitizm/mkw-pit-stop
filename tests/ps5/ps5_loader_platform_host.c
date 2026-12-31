@@ -568,6 +568,43 @@ static void test_oom_wait(uint64_t addr) {
     assert(plat_mem_decommit(addr, (MAXU + 1) * UNIT));
 }
 
+// plat_realloc_wait: a refused block asks for relief with its size and retries; refused to the end it gives NULL with
+// the old block whole, and with the wait off or nothing asked for it is realloc alone.
+static int refuse, realloc_tries;
+static uint64_t realloc_asked;
+void *oom_realloc_test(void *p, size_t n) {
+    realloc_tries++;
+    if (refuse && refuse-- > 0) return NULL;
+    return realloc(p, n);
+}
+static void realloc_hook_test(uint64_t need) { realloc_asked = need; }
+static void test_realloc_wait(void) {
+    uint64_t a[3], b[3];
+    plat_mem_oom_stats(a);
+    refuse = 1, realloc_tries = 0;
+    assert(!plat_realloc_wait(NULL, 100) && realloc_tries == 1);   // no hook: at once
+    plat_mem_oom_hook(realloc_hook_test);
+    plat_mem_oom_wait_mode(0);
+    refuse = 1, realloc_tries = 0;
+    assert(!plat_realloc_wait(NULL, 100) && realloc_tries == 1);
+    plat_mem_oom_wait_mode(1);
+    refuse = 3, realloc_tries = 0;
+    uint8_t *p = plat_realloc_wait(NULL, 100);
+    assert(p && realloc_tries == 4 && realloc_asked == 100);
+    memset(p, 0x5a, 100);
+    refuse = 2;
+    p = plat_realloc_wait(p, 5000);
+    assert(p && p[0] == 0x5a && p[99] == 0x5a && realloc_asked == 5000);
+    refuse = 1 << 20, realloc_tries = 0;
+    assert(!plat_realloc_wait(p, 9000) && realloc_tries == 401 && p[99] == 0x5a);
+    refuse = 0;
+    free(p);
+    plat_mem_oom_stats(b);
+    assert(b[0] - a[0] == 3 && b[1] > a[1] && b[2] - a[2] == 1);
+    plat_mem_oom_wait_mode(0);
+    plat_mem_oom_hook(NULL);
+}
+
 static void test_pack(uint64_t addr) {
     static uint8_t want[4][UNIT];
     fill_text(want[0], 0);                                       // packs
@@ -1268,6 +1305,7 @@ static void test_memory(void) {
     test_unpack_par(RT_ALIAS_BASE + 64 * UNIT);
     test_pack_overwrite(RT_ALIAS_BASE + 96 * UNIT);
     test_oom_wait(RT_ALIAS_BASE + 192 * UNIT);
+    test_realloc_wait();
     // Batched fresh-unit commit (ps5_mem_commit_run): 6 units backed in one alloc+map call, all zero, single-unit
     // decommit still releases cleanly afterwards; then sequential write faults batch after 2 committed predecessors.
     // MKW_COMMIT_RUN switches it on (default off).

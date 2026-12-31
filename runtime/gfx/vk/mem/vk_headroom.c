@@ -142,11 +142,15 @@ static void headroom_main(void *arg) {
         static uint64_t trim_last;
         if (!trim_last) {
             trim_last = now;
-            if (!plat_heap_trim_available())
-                rt_log("vk: the SDK's title heap has no ps5_heap_trim (older platform layer): not trimmed");
         } else if (now - trim_last >= HEAP_TRIM_MS * 1000000ull) {
             trim_last = now;
+            uint64_t was = 0, is = 0;
+            plat_heap_stats(NULL, NULL, &was);
             plat_heap_trim();
+            plat_heap_stats(NULL, NULL, &is);
+            if (was >= is + (8ull << 20))
+                rt_log("vk: title heap trimmed: %llu -> %llu MiB in %.1f ms", (unsigned long long)(was >> 20),
+                       (unsigned long long)(is >> 20), (plat_now_ns() - now) / 1e6);
         }
         // MKW_HEAP_GRAIN (default 1; platform/heap_grain.h): the title heap grows by a quarter of the largest free
         // area of direct memory at most, not always 16 MiB. Each tick (200 ms while that area is under 128 MiB): in
@@ -159,6 +163,19 @@ static void headroom_main(void *arg) {
             char note[192];
             if (largest != UINT64_MAX && plat_heap_guard(largest, note, sizeof note))
                 rt_log("vk: title heap granularity %s", note);
+        }
+        // MKW_HEAP_PIECES (default 0, 1 in the PS5 profile; ps5_heap_pieces.c): each new block built so is noted.
+        static int hpieces = -1;
+        static uint64_t hp_seen[2];
+        if (hpieces < 0) plat_heap_pieces_mode(hpieces = rt_knob("HEAP_PIECES", "0") > 0);
+        uint64_t hp[4];
+        plat_heap_pieces_stats(hp);
+        if (hp[2] != hp_seen[0] || hp[3] != hp_seen[1]) {
+            rt_log("vk: title heap: %llu blocks built from pieces so far, %llu refused; now %llu MiB in %llu pieces "
+                   "(largest free area %llu MiB; MKW_HEAP_PIECES)", (unsigned long long)hp[2], (unsigned long long)hp[3],
+                   (unsigned long long)(hp[0] >> 20), (unsigned long long)hp[1],
+                   (unsigned long long)(plat_mem_dmem_avail() >> 20));
+            hp_seen[0] = hp[2], hp_seen[1] = hp[3];
         }
         plat_mem_dmem_watch_tick();   // the compact overlay's free memory (MKW_PERF_OVERLAY=compact), off the present thread
 #endif

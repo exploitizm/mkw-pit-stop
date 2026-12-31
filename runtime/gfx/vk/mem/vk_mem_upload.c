@@ -713,7 +713,8 @@ void vk_mem_governor(int force) {
         // Sweep only idle recycled render targets here, never drain hot ones: when largest < 128 MiB triggers hard
         // every 250 ms, draining RR freed 0 direct memory from rt_pool's pinned blocks while destroying the kept
         // 55.7 MiB shadow map, causing Leg 4's 2,022-relieve / 1,948-failed-target OOM spiral (ko-sw, 01/12/2026).
-        rel_freed = vk_texture_trim_released(0) + vk_texture_rt_recycle_sweep_idle();
+        // All of them for an emergency (oom), which is rare and must empty blocks.
+        rel_freed = vk_texture_trim_released(0) + (oom ? vk_texture_rt_recycle_drain() : vk_texture_rt_recycle_sweep_idle());
         hr_freed = vk_headroom_shed();
         plat_mem_guest_slab_trim();
         // Pass all free direct memory when GOV_TOTAL is on: when fragmentation alone triggers hard (largest < 128 MiB
@@ -737,7 +738,8 @@ void vk_mem_governor(int force) {
         // MKW_GOV_COMPACT (default 0, a test; vk_tex_evict.c vk_texture_compact_mir): under 128 MiB free in all, empty
         // up to 4 (8 in ko-cmp1/2: one pass's re-creations made a 43 ms frame) of mir_pool's least-filled blocks, at most every 2 s, since what the trims above free stays in VMA's
         // blocks (ko-blk1, 03/12/2026: 6 MiB available while they freed 20-100 MiB a tick, then out of memory). On the
-        // headroom thread only (not a relief, which runs on the thread that ran short).
+        // headroom thread only (not a relief, which runs on the thread that ran short). Under 256 MiB with 3-4 players:
+        // issue 119 went from 280 MiB to none within a race, and its passes only began under 128.
         static int compact = -1;
         static uint64_t compact_at;
         if (compact < 0) compact = rt_knob("GOV_COMPACT", "0");
@@ -748,11 +750,12 @@ void vk_mem_governor(int force) {
             uint64_t ow[3];
             plat_mem_oom_stats(ow);
             if (n <= 16 || !(n & (n - 1)))
-                rt_log("vk: memory governor: emergency pass %llu for a guest fault with no direct memory (%llu KiB "
+                rt_log("vk: memory governor: emergency pass %llu for a guest fault or a large allocation with no direct memory (%llu KiB "
                        "asked; %u blocks emptied; waits %llu, %.0f ms in all, %llu stopped anyway)",
                        (unsigned long long)n, (unsigned long long)(oom >> 10), emptied, (unsigned long long)ow[0],
                        ow[1] / 1e6, (unsigned long long)ow[2]);
-        } else if (RT_KNOB_ON(compact) && !force && by_total && total < (128ull << 20) &&
+        } else if (RT_KNOB_ON(compact) && !force && by_total &&
+                   total < (ov_split_players() >= 3 ? 256ull << 20 : 128ull << 20) &&
                    t0 - compact_at >= 2000000000ull) {
             compact_at = t0;
             (void)vk_texture_compact_mir(4);

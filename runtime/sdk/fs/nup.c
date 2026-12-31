@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define ZSTD_STATIC_LINKING_ONLY   // ZSTD_d_stableOutBuffer
 #include <zstd.h>
 
 #include "host.h"
@@ -261,9 +262,17 @@ size_t nup_entries(Nup *n, int part, const PackEntry **out) {
 
 PlatFile *nup_file(Nup *n) { return n->f; }
 
+// Memory: the file whole and up to READ_CHUNK to read through. The decoder writes straight into the file's bytes
+// (ZSTD_d_stableOutBuffer); without it zstd keeps a window beside them, as large as the file for these frames. A request
+// the PS5 refuses waits for the governor (plat_realloc_wait): in a 3-player Shell Cup (22/12/2026, 230 MiB free in
+// pieces of 13 MiB or less) a 78 MB course file found no memory, and the title ended with "does not decompress".
+#define READ_CHUNK (1u << 20)
 uint8_t *nup_read(Nup *n, const PackEntry *e) {
-    uint8_t *dst = malloc(e->size ? e->size : 1);
-    if (!dst) return NULL;
+    uint8_t *dst = plat_realloc_wait(NULL, e->size ? e->size : 1);
+    if (!dst) {
+        rt_log("NUP %s: no memory for %s (%llu bytes)", n->path, e->name, (unsigned long long)e->size);
+        return NULL;
+    }
     if (e->kind == PACK_RAW) {
         if (read_all(n->f, dst, e->size, e->offset)) return dst;
         free(dst);
@@ -272,12 +281,13 @@ uint8_t *nup_read(Nup *n, const PackEntry *e) {
     // Streamed through a small buffer: the frames are written with zstd --long (windows past the 128 MiB default
     // limit), so the window limit is raised to the format's 2 GiB.
     ZSTD_DCtx *z = ZSTD_createDCtx();
-    uint8_t *src = malloc(CHUNK);
-    int ok = z && src && !ZSTD_isError(ZSTD_DCtx_setParameter(z, ZSTD_d_windowLogMax, 31));
+    uint8_t *src = plat_realloc_wait(NULL, READ_CHUNK);
+    int ok = z && src && !ZSTD_isError(ZSTD_DCtx_setParameter(z, ZSTD_d_windowLogMax, 31)) &&
+             !ZSTD_isError(ZSTD_DCtx_setParameter(z, ZSTD_d_stableOutBuffer, 1));
     ZSTD_outBuffer o = {dst, e->size, 0};
     size_t r = 1;
     for (uint64_t done = 0; ok && done < e->stored;) {
-        uint32_t want = e->stored - done > CHUNK ? CHUNK : (uint32_t)(e->stored - done);
+        uint32_t want = e->stored - done > READ_CHUNK ? READ_CHUNK : (uint32_t)(e->stored - done);
         ok = read_all(n->f, src, want, e->offset + done);
         ZSTD_inBuffer in = {src, want, 0};
         while (ok && r && in.pos < in.size) {
@@ -288,7 +298,9 @@ uint8_t *nup_read(Nup *n, const PackEntry *e) {
         if (ok && r == 0 && (in.pos < in.size || done < e->stored)) ok = 0;   // bytes after the frame
     }
     ok = ok && r == 0 && o.pos == e->size;
-    if (!ok) rt_log("NUP %s: cannot decompress %s", n->path, e->name);
+    if (!ok)
+        rt_log("NUP %s: cannot decompress %s (%s)", n->path, e->name, !z || !src ? "no memory"
+               : ZSTD_isError(r) ? ZSTD_getErrorName(r) : "unreadable or cut short");
     ZSTD_freeDCtx(z);
     free(src);
     if (ok) return dst;

@@ -251,6 +251,7 @@ __attribute__((weak)) void plat_mem_pack_collect(void) {}
 __attribute__((weak)) void plat_mem_oom_hook(void (*fn)(uint64_t need)) { (void)fn; }
 __attribute__((weak)) void plat_mem_oom_wait_mode(int on) { (void)on; }
 __attribute__((weak)) void plat_mem_oom_stats(uint64_t out[3]) { out[0] = out[1] = out[2] = 0; }
+__attribute__((weak)) void *plat_realloc_wait(void *p, size_t n) { return realloc(p, n); }
 __attribute__((weak)) void plat_mem_pack_summary(char *out, size_t cap) { if (cap) out[0] = 0; }
 __attribute__((weak)) int plat_mem_cold_census_step(uint32_t budget_us, uint32_t freeze_s, int (*freeze_fn)(uint64_t),
                                                    char *out, size_t cap) {
@@ -285,10 +286,11 @@ __attribute__((weak)) void plat_thread_background(void) {}
 // heap trim after the prewarm's SPIR-V release (gfx_shader.c): the PS5's libc has no malloc_trim, so its pages stay.
 __attribute__((weak)) uint64_t plat_cpu_fast(void) { return ~0ull; }
 __attribute__((weak)) void plat_heap_trim(void) {}
-__attribute__((weak)) int plat_heap_trim_available(void) { return 1; }
 __attribute__((weak)) int plat_heap_guard(uint64_t largest, char *note, size_t cap) {
     return (void)largest, (void)note, (void)cap, 0;
 }
+__attribute__((weak)) int plat_heap_pieces_mode(int v) { return (void)v, 0; }
+__attribute__((weak)) void plat_heap_pieces_stats(uint64_t out[4]) { out[0] = out[1] = out[2] = out[3] = 0; }
 __attribute__((weak)) int plat_guest_affinity(uint64_t mask) { (void)mask; return 0; }
 // For plat_sample_stacks' emit callback (sigsample.c sets them before each call): the thread's CPU time in ns at its
 // answer (-1: it did not answer, so it got no CPU) and the CPU it answered on (-1 unknown). Here, so every platform has

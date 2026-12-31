@@ -23,6 +23,7 @@
 //   main+0x656e18) and sets bit 5 (CPU AI, 1.8.0 main+0xb48c68 / main+0x449060), keeping [racer_entry + 0xd0] & 3 == 3
 //   so camera, HUD and race results still treat racer 0 as player 1. Through SetComLevel (1.8.0 main+0x43cf00, 1.0.0
 //   main+0x2a5570; table at 1.8.0 main+0x35572f8), player 1 gets level 0 (Almighty) and rivals get level 9 (Easy3).
+//   MKW_BENCH_DRIVE_ALL=1 (default 0) does the same for every split-screen player: a race ends when all have finished.
 //   In ko runs, AIRaceSurvivalRankChecker vtable +c8 (1.8.0 main+0xb1cb70, 1.0.0 main+0x1aa9bd4) logs each leg's place
 //   ("bench: leg N place P of K") and, when MKW_BENCH_NO_DROPOUT is on (default in ko, never outside bench), cancels
 //   player 1's queued dropout slot (+0x3f0) and marks the leg passed (+0x340) so a bad leg cannot end the tour.
@@ -323,6 +324,16 @@ static int bench_no_dropout(void) {
     return v && *v ? cfg_bool("MKW_BENCH_NO_DROPOUT") : 1;
 }
 
+// The players MKW_BENCH drives: player 1, or with MKW_BENCH_DRIVE_ALL=1 (default 0, as the split-screen runs before
+// 22/12/2026) every split-screen player. A race ends when all of them have finished, and players who only hold A never do:
+// a 3-player cup was still in its first race after 7 minutes (issue 119). The players are racers 0 to n - 1.
+static int bench_driven(void) {
+    static int all = -1;
+    if (all < 0) all = cfg_bool("MKW_BENCH_DRIVE_ALL");
+    int n = all ? ov_split_players() : 1;
+    return n < 1 ? 1 : n > 4 ? 4 : n;
+}
+
 static uint64_t racer0_entry(int32_t *count_out) {
     if (!race_mgr_got_addr) return 0;
     uint64_t p = *(uint64_t *)(uintptr_t)race_mgr_got_addr;
@@ -351,7 +362,10 @@ static void host_kart_calc(Cpu *c) {
     uint64_t unit = c->x[0];
     uint64_t kart = unit ? *(uint64_t *)(uintptr_t)(unit + 0x48) : 0;
     int32_t n = 0;
-    uint64_t e0 = (kart && *(int32_t *)(uintptr_t)(kart + 0x10) == 0) ? racer0_entry(&n) : 0;
+    int driven = bench_driven();
+    int32_t id = kart ? *(int32_t *)(uintptr_t)(kart + 0x10) : -1;
+    uint64_t r0 = id >= 0 && id < driven ? racer0_entry(&n) : 0;
+    uint64_t e0 = r0 ? r0 + (uint64_t)id * 0xd8 : 0;   // the driven player's; the CPU copied is the first after the players
     int32_t saved_pidx = -1;
     uint32_t saved_type = 0, saved_flags = 0;
     int patched = 0;
@@ -359,8 +373,8 @@ static void host_kart_calc(Cpu *c) {
     // racers up by +0x54, and one that ran while it was -1 found no racer for player 1 and read through a null kart
     // (1.8.0 main+0xd002e0 -> main+0xf710 -> [0 + 0x9c] in main+0x7ef100; 2-player Grand Prix benchmark, 3 of 3
     // runs on 30/11/2026 at kart select or the cup list, at 60 and at 30 fps).
-    if (e0 && n > 1 && race_scene_on()) {
-        uint64_t e1 = e0 + 0xd8;
+    if (e0 && n > driven && race_scene_on()) {
+        uint64_t e1 = r0 + (uint64_t)driven * 0xd8;
         int32_t *pidx = (int32_t *)(uintptr_t)(e0 + 0x54);
         uint32_t *tp = (uint32_t *)(uintptr_t)(e0 + 0xa8);
         uint32_t *fp = (uint32_t *)(uintptr_t)(e0 + 0xd0);
@@ -374,9 +388,9 @@ static void host_kart_calc(Cpu *c) {
             *tp = cpu_type;
             *fp = cpu_flags;
             patched = 1;
-            static int logged;
-            if (__atomic_load_n(&race_t0, __ATOMIC_RELAXED) && !logged++)
-                rt_log("bench: kart calc CPU takeover racer=0 pidx %d->-1 type %#x->%#x flags %#x->%#x",
+            static int logged[4];
+            if (__atomic_load_n(&race_t0, __ATOMIC_RELAXED) && !logged[id]++)
+                rt_log("bench: kart calc CPU takeover racer=%d pidx %d->-1 type %#x->%#x flags %#x->%#x", id,
                        saved_pidx, saved_type, cpu_type, saved_flags, cpu_flags);
         }
     }
@@ -402,14 +416,15 @@ static void ai_enforce_level(Cpu *c, uint64_t ai, int32_t racer_id) {
     // ComLevel table (1.8.0 main+0x35572f8): 0 = Almighty, 1 = Hard1 .. 9 = Easy3.
     // Some modes' ComLevel maps may omit Almighty (leaving [ctrl+0x18] == 0); fall back to 1 (Hard1) if so.
     static int32_t best_level = 0;
-    int32_t want = racer_id == 0 ? best_level : 9;
+    int driven = racer_id >= 0 && racer_id < bench_driven();
+    int32_t want = driven ? best_level : 9;
     int32_t cur = *(int32_t *)(uintptr_t)(ctrl + 0x20);
     uint64_t param = *(uint64_t *)(uintptr_t)(ctrl + 0x18);
     if (cur != want || !param) {
         uint64_t saved[4] = {c->x[0], c->x[1], c->x[2], c->x[3]};
         rt_call(c, com_level_set_addr, 2, ctrl, (uint64_t)(uint32_t)want);
         param = *(uint64_t *)(uintptr_t)(ctrl + 0x18);
-        if (racer_id == 0 && want == 0 && !param) {
+        if (driven && want == 0 && !param) {
             best_level = 1;
             want = 1;
             rt_call(c, com_level_set_addr, 2, ctrl, 1);
@@ -418,7 +433,7 @@ static void ai_enforce_level(Cpu *c, uint64_t ai, int32_t racer_id) {
         for (int i = 0; i < 4; i++) c->x[i] = saved[i];
     }
     static uint32_t race_logged;
-    if (__atomic_load_n(&race_t0, __ATOMIC_RELAXED) && (racer_id == 0 || racer_id == 1) &&
+    if (__atomic_load_n(&race_t0, __ATOMIC_RELAXED) && racer_id >= 0 && racer_id <= bench_driven() &&
         !(race_logged & (1u << racer_id))) {
         race_logged |= (1u << racer_id);
         uint64_t kart = ai_kart(ai);
@@ -440,13 +455,14 @@ static int32_t ai_prepare(Cpu *c, uint64_t ai) {
     // setting bit 5 hands steering/throttle/items to the AI buffer [kart + 0x78] while [racer_entry + 0xd0] & 3
     // stays 3 so camera, HUD and race results still treat racer 0 as player 1. Only in a race, as host_kart_calc:
     // the menus' free-roam kart stays player 1's.
-    if (racer_id == 0 && race_scene_on()) {
+    if (racer_id >= 0 && racer_id < bench_driven() && race_scene_on()) {
         uint32_t old = *(uint32_t *)(uintptr_t)(kart + 0x110);
         uint32_t nw = (old & ~0x04u) | 0x20u;
         if (nw != old) {
-            static int logged;
+            static int logged[4];
             *(uint32_t *)(uintptr_t)(kart + 0x110) = nw;
-            if (!logged++) rt_log("bench: CPU driver took over player 1 (kart flags %#x -> %#x)", old, nw);
+            if (!logged[racer_id]++)
+                rt_log("bench: CPU driver took over player %d (kart flags %#x -> %#x)", racer_id + 1, old, nw);
         }
     }
     ai_enforce_level(c, ai, racer_id);

@@ -640,12 +640,32 @@ VkPipeline vk_pipeline_graphics_async_low(const VkPipeState *s, const VkPipeInfo
 
 static int id_cmp(const void *x, const void *y) { return memcmp(x, y, 32); }
 
+// MKW_PREWARM_HEAP_THREADS (default 0: no limit; 4 in the PS5 profile): once the C heap has grown by WARM_HEAP_GROWN,
+// threads leave the prewarm until this many build. The PS5's heap keeps what a compile took: 3541 pipelines compiled on 16
+// threads left it at 1824 MiB, 784-864 when they were cached, and a 3-player cup after such a start ran out of memory
+// (issue 119, 22/12/2026); with 4 it was 1328 MiB when the race began and the cup finished (cold4). Cached pipelines
+// do not grow the heap, so those starts keep every thread. (Starting on 4 threads gained nothing: the first 160 compiles
+// take the same 600 MiB.)
+#define WARM_HEAP_GROWN (128ull << 20)
+static int warm_limit, warm_threads;   // P.lock; warm_threads: those building
+static uint64_t warm_heap0;            // the heap when the threads start
+
+static uint64_t heap_mapped(void) {
+    uint64_t use = 0, fr = 0, map = 0;
+    plat_heap_stats(&use, &fr, &map);
+    return map;
+}
+
 // Builds queued prebuild jobs until the low queue is empty, beside the pipe_worker pool (same bookkeeping).
 static void warm_builder(void *arg) {
     plat_thread_background();   // off the frame's fast cores (MKW_FAST_CORES)
     (void)arg;
     plat_mutex_lock(&P.lock);
     while (A.low) {
+        if (warm_limit && warm_threads > warm_limit && heap_mapped() > warm_heap0 + WARM_HEAP_GROWN) {
+            __atomic_store_n(&warm_threads, warm_threads - 1, __ATOMIC_RELAXED);   // (never the last: the limit is 1 or more)
+            break;
+        }
         Job *j = A.low;
         if ((A.low = j->next)) A.low->prev = NULL;
         else A.low_tail = NULL;
@@ -796,8 +816,15 @@ static void prewarm_run(void) {
 
     PlatThread *t[64];
     int nt = 0;
+    const char *e = cfg_get("MKW_PREWARM_HEAP_THREADS");
+    int limit = e ? atoi(e) : 0;
+    plat_mutex_lock(&P.lock);   // held until all are started: warm_threads counts them before one looks
+    warm_limit = limit > 0 ? limit : 0;
+    warm_heap0 = warm_limit ? heap_mapped() : 0;
     for (int i = 0; i < cpus && i < 64 && queued; i++)
         if ((t[nt] = plat_thread_new(warm_builder, NULL, "pipe prewarm"))) nt++;
+    warm_threads = nt;
+    plat_mutex_unlock(&P.lock);
     if (!nt) warm_builder(NULL);
     // The boot waits while pipelines keep finishing; PREWARM_STALL_MS without one and the game starts, the rest built
     // on in the background (issue #36: AMD's Windows drivers 25.2.1 and 26.10.1 took 264-442 s for one pipeline of
@@ -809,7 +836,11 @@ static void prewarm_run(void) {
         while (!plat_thread_join_ns(t[i], 2000000000u)) {
             uint32_t done = K.built + K.failed;
             if (done != last) last = done, last_t = now_ms();
-            rt_log("vk_pipeline: prewarm: %u of %u pipelines, %.0f ms", done, queued, now_ms() - t1);
+            char heap[64] = "";
+            if (warm_limit)
+                snprintf(heap, sizeof heap, "; C heap %llu MiB, %d threads", (unsigned long long)(heap_mapped() >> 20),
+                         __atomic_load_n(&warm_threads, __ATOMIC_RELAXED));
+            rt_log("vk_pipeline: prewarm: %u of %u pipelines, %.0f ms%s", done, queued, now_ms() - t1, heap);
             if ((stalled = now_ms() - last_t >= PREWARM_STALL_MS)) break;
         }
     }
@@ -831,6 +862,9 @@ static void prewarm_run(void) {
     rt_log("vk_pipeline: prewarm: %zu records in %s: %u pipelines built, %u failed, %u already built, %u dropped "
            "(shader not loaded); shaders %.0f ms, pipelines %.0f ms on %d threads, total %.0f ms",
            n, K.path, K.built, K.failed, known, dropped, t1 - t0, now_ms() - t1, nt, now_ms() - t0);
+    if (warm_limit)
+        rt_log("vk_pipeline: prewarm: C heap %llu -> %llu MiB, %d of %d threads to the end (MKW_PREWARM_HEAP_THREADS)",
+               (unsigned long long)(warm_heap0 >> 20), (unsigned long long)(heap_mapped() >> 20), warm_threads, nt);
     free(K.file);
     K.file = NULL;
     plat_mutex_unlock(&P.lock);

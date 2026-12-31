@@ -18,6 +18,7 @@
 // ---- stubs: single-threaded, so the locks are nothing
 void plat_mutex_lock(PlatMutex *m) { (void)m; }
 void plat_mutex_unlock(PlatMutex *m) { (void)m; }
+void *plat_realloc_wait(void *p, size_t n) { return realloc(p, n); }
 uint64_t plat_now_ns(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);

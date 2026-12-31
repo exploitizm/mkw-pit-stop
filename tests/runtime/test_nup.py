@@ -29,11 +29,12 @@ STUB_ZSTD = """#pragma once
 typedef struct ZSTD_DCtx_s ZSTD_DCtx;
 typedef struct { const void *src; size_t size, pos; } ZSTD_inBuffer;
 typedef struct { void *dst; size_t size, pos; } ZSTD_outBuffer;
-enum { ZSTD_d_windowLogMax = 100 };
+enum { ZSTD_d_stableOutBuffer, ZSTD_d_windowLogMax = 100 };
 static inline ZSTD_DCtx *ZSTD_createDCtx(void) { return NULL; }
 static inline size_t ZSTD_freeDCtx(ZSTD_DCtx *z) { (void)z; return 0; }
 static inline size_t ZSTD_DCtx_setParameter(ZSTD_DCtx *z, int p, int v) { (void)z; (void)p; (void)v; return 0; }
 static inline unsigned ZSTD_isError(size_t r) { (void)r; return 1; }
+static inline const char *ZSTD_getErrorName(size_t r) { (void)r; return ""; }
 static inline size_t ZSTD_decompressStream(ZSTD_DCtx *z, ZSTD_outBuffer *o, ZSTD_inBuffer *i) {
     (void)z; (void)o; (void)i; return (size_t)-1;
 }

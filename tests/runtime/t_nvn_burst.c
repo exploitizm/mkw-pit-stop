@@ -36,6 +36,7 @@ static pthread_rwlock_t *rw_of(PlatMutex *m) {
 }
 void plat_mutex_lock(PlatMutex *m) { pthread_rwlock_wrlock(rw_of(m)); }
 void plat_mutex_unlock(PlatMutex *m) { pthread_rwlock_unlock(rw_of(m)); }
+void *plat_realloc_wait(void *p, size_t n) { return realloc(p, n); }
 int plat_mutex_trylock(PlatMutex *m) { return pthread_rwlock_trywrlock(rw_of(m)) == 0; }
 void plat_mutex_lock_shared(PlatMutex *m) { pthread_rwlock_rdlock(rw_of(m)); }
 void plat_mutex_unlock_shared(PlatMutex *m) { pthread_rwlock_unlock(rw_of(m)); }

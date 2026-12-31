@@ -1239,6 +1239,52 @@ static int test_phys_full(uint8_t *h) {
     return 0;
 }
 
+// Render targets in own memory (a GPU-only pool's whose storage has no memory to alias): with MKW_RT_SMALL=1 those of
+// 2 to 16 MiB have memory of their size, which goes back with them, and smaller ones share 8 MiB blocks, of which VMA
+// keeps an empty one. The probe runs both ways; the default (0) puts them all in the reserve's blocks.
+static int test_rt_small(void) {
+    int small_on = rt_knob("RT_SMALL", "0") > 0;
+    pool_t virt = {.magic = NVN_POOL_MAGIC, .flags = 0x2a1, .mem = (uint8_t *)(uintptr_t)(RT_GPU_VA_BASE + 0x500000000ull),
+                   .size = 0x4000000, .span = 0x4000000}, virt2 = virt;
+    virt2.mem += 0x100000000ull;
+    GCHECK(vk_pool_init(&virt) && vk_pool_init(&virt2), "rt small: vk_pool_init of the virtual pools");
+    enum { N = 14 };   // 10 of 4 MiB, then 4 of 1 MiB: 40 MiB and one block
+    tex_t s[N], big = make_tex(&virt2, 0, 0x25, 2560, 2048, 1, 200);   // 20 MiB
+    VkTexBlocks b0, b1, b2, b3;
+    vk_tex_block_census(&b0);
+    for (int i = 0; i < N; i++) {
+        s[i] = make_tex(&virt, (uint64_t)i * 0x400000, 0x25, i < 10 ? 1024 : 512, i < 10 ? 1024 : 512, 1,
+                        100 + (uint64_t)i);
+        GCHECK(vk_texture_get(&s[i]), "rt small: target %d", i);
+    }
+    vk_tex_block_census(&b1);
+    const uint64_t M = 1 << 20;
+    GCHECK(b1.pool_alloc[1] - b0.pool_alloc[1] >= 44 * M, "rt small: targets hold %llu MiB, not in own memory",
+           (unsigned long long)((b1.pool_alloc[1] - b0.pool_alloc[1]) / M));
+    if (small_on)
+        GCHECK(b1.pool_block[1] - b0.pool_block[1] == 48 * M, "rt small: 44 MiB of small targets took %llu MiB of blocks",
+               (unsigned long long)((b1.pool_block[1] - b0.pool_block[1]) / M));
+    GCHECK(vk_texture_get(&big), "rt small: the large target");
+    vk_tex_block_census(&b2);
+    GCHECK(b2.pool_alloc[1] - b1.pool_alloc[1] >= 20 * M, "rt small: the large target is not in own memory");
+    if (small_on)
+        GCHECK(b2.pool_blocks[1] > b1.pool_blocks[1], "rt small: the large target went into a small one's block");
+    vk_pool_fini(&virt);   // their targets go with the pool (a trim of released ones spares what the GPU owns)
+    vk_upload_flush(1);
+    vk_mem_collect();
+    vk_tex_block_census(&b3);
+    if (small_on)
+        GCHECK(b2.pool_block[1] - b3.pool_block[1] == 40 * M, "rt small: dropped targets gave %lld MiB back",
+               ((long long)b2.pool_block[1] - (long long)b3.pool_block[1]) / (long long)M);
+    printf("probe-vkmem: render targets, MKW_RT_SMALL=%d: blocks %llu -> %llu MiB with 44 MiB of small ones, %llu with a "
+           "large one, %llu with the small ones dropped\n", small_on, (unsigned long long)(b0.pool_block[1] / M),
+           (unsigned long long)(b1.pool_block[1] / M), (unsigned long long)(b2.pool_block[1] / M),
+           (unsigned long long)(b3.pool_block[1] / M));
+    vk_pool_fini(&virt2);
+    g_gpu_checks += small_on ? 7 : 4;
+    return 0;
+}
+
 static int test_gpu(void) {
     uint64_t heap = 0;
     GCHECK(mem_set_heap_size(16ull << 20, &heap) == 0 && heap, "SetHeapSize 16 MiB");
@@ -1258,7 +1304,7 @@ static int test_gpu(void) {
     if (test_astc_copy(&tpool2) || test_sparse_flush(&tpool2, h) || test_bc_unaligned(&phys)) return 1;
     if (test_astc_inline(&tpool2, &phys)) return 1;
     vk_pool_fini(&tpool2);
-    if (test_phys_full(h)) return 1;
+    if (test_rt_small() || test_phys_full(h)) return 1;
     const char *cap = cfg_get("MKW_SHADOW_SUBMIT");   // a measurement, off by default
     if (vk_mem_shadow_on() && cap && !strcmp(cap, "1") && test_capture(&pool)) return 1;
     VkMemStats st;

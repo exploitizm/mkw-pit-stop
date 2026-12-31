@@ -79,6 +79,8 @@ WRAP_SYMS = (
     "malloc", "calloc", "realloc", "free", "posix_memalign", "aligned_alloc", "memalign",
     "malloc_usable_size", "reallocf", "reallocarray", "getline", "getdelim",
     "memcmp",   # ps5_memcmp.c (MKW_PS5_MEMCMP)
+    "ps5p_heap_map", "ps5p_heap_unmap",   # ps5_heap_pieces.c (MKW_HEAP_PIECES)
+    "create_mspace",   # ps5_sys.c (plat_heap_trim)
 )
 
 DEFSYM_CORE = (
@@ -434,7 +436,10 @@ def compile_ps5_game(layout: dict, exefs: Path, work: Path, jobs: int) -> list[P
 
 
 # The relocatable link of the runtime and the game objects: what the console build (ps5build/kit.py) runs too.
-RELOCATABLE_ARGS = ["-r", "--gc-sections", "-u", "main", "-u", "catchReturnFromMain"]
+# The runtime's own wraps are roots too: only the final link's --wrap refers to them.
+RELOCATABLE_ARGS = ["-r", "--gc-sections", "-u", "main", "-u", "catchReturnFromMain",
+                    "-u", "__wrap_memcmp", "-u", "__wrap_ps5p_heap_map", "-u", "__wrap_ps5p_heap_unmap",
+                    "-u", "__wrap_create_mspace"]
 
 
 def final_link_args(layout: dict, link_dir: Path, app_crt: Path, agc_stubs: list[Path],

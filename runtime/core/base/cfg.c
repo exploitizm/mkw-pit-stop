@@ -223,6 +223,7 @@ static const CfgRow rows[] = {
     S("UNLOCK_ALL", "hacks", "0", "0|1", RESTART),
     S("FREEZE_KEYS", "hacks", "0", "0|1", LIVE),
     S("BENCH", "hacks", "off", "off|tt|gp|ko", RESTART),
+    S("BENCH_DRIVE_ALL", "hacks", "0", "0|1", RESTART),
     S("BENCH_MAX", "hacks", "0", "0..14400", RESTART),
     S("BENCH_RALLIES", "hacks", "0", "0..99", RESTART),
     S("BENCH_NO_DROPOUT", "hacks", "0", "0|1", RESTART),
@@ -381,6 +382,7 @@ static const CfgRow rows[] = {
     K("HEADLESS"),
     K("HEAP_CENSUS"),
     K("HEAP_GRAIN"),
+    K("HEAP_PIECES"),
     K("HEAP_PROFILE"),
     K("HEAP_SHRINK_RELEASE"),
     K("HL_TRACE"),
@@ -440,6 +442,7 @@ static const CfgRow rows[] = {
     K("PRECHECK_YIELD"),
     K("PRECHECK_YIELD_TIME"),
     K("PRESENT_COPY"),
+    K("PREWARM_HEAP_THREADS"),
     K("PROBE"),
     K("PROFILE"),
     K("PROFILE_CHAINS"),
@@ -498,6 +501,7 @@ static const CfgRow rows[] = {
     K("RTSIG"),
     K("RTSTATS"),
     K("RT_RECYCLE"),
+    K("RT_SMALL"),
     K("RUMBLE"),
     K("SCRATCH_RESERVE"),
     K("SCREEN_RAW"),
@@ -946,7 +950,15 @@ static const struct { const char *key, *value; } PS5[] = {
     // its first failures were three such targets (2560x1440 fmt 0x25); upstream's sixteenth of the heap is 504 MiB here.
     // 512 MiB (8 x 64 MiB blocks): live GPU-pool render targets are 263-385 MiB (ko-sw21), so 512 MiB fits with
     // RR_MAX_BYTES=160 MiB and instant RR drain on tl_rt OOM; 640 MiB cost 128 MiB of direct memory in Leg 3 (ko-sw22).
-    {"VK_RT_RESERVE", "512"},
+    // 256 since the small targets have their own pool (RT_SMALL): the reserve is what stays with no target in it, and
+    // 4-player races hold 104-137 MiB of targets in all (issue 119). Larger needs still grow the pool past it.
+    {"VK_RT_RESERVE", "256"},
+    {"RT_SMALL", "1"},
+    // A heap block with no free area large enough is mapped from several smaller ones (platform/ps5_heap_pieces.c): a
+    // 3-player Shell Cup (1.9.0, 22/12/2026) ended on a 78 MB course file with 230 MiB free in areas of 13 MiB or less.
+    {"HEAP_PIECES", "1"},
+    // A start that has to compile its pipelines does it on 4 threads: the heap keeps what they take (vk_pipe_keys.c).
+    {"PREWARM_HEAP_THREADS", "4"},
     // A destroyed GPU-pool render target's image and memory kept for the next of its shape (vk_tex_image.c
     // MKW_RT_RECYCLE): the same tour made each of its targets hundreds of times at dynamic resolutions (EglantinePS5's
     // idea). The census of ko-memh (01/12/2026) counted 61-76 such targets of 305-524 MiB live.

@@ -686,7 +686,9 @@ void plat_heap_stats(uint64_t *in_use, uint64_t *free_bytes, uint64_t *mapped) {
     ps5_heap_stats(&st);
     if (in_use) *in_use = 0;
     if (free_bytes) *free_bytes = 0;
-    if (mapped) *mapped = st.mapped_bytes;
+    uint64_t hp[4];
+    plat_heap_pieces_stats(hp);   // blocks the SDK's table does not know (MKW_HEAP_PIECES)
+    if (mapped) *mapped = st.mapped_bytes + hp[0];
 }
 
 // MKW_HEAP_GRAIN (heap_grain.h): the title heap's segment size follows the largest free area of direct memory. Called
@@ -718,15 +720,32 @@ int plat_heap_guard(uint64_t largest, char *note, size_t cap) {
 // The title heap gives a free top or an empty segment back only past a threshold and every few thousand frees; the
 // SDK's newer platform layer has ps5_heap_trim and its header asks a title to call it "every 10 s, say" so that what a
 // burst took goes back to the pool it shares with its GPU and its guest (mihawk-99/PS5_PayloadSDK 55a2de04, heap.h).
-// Ported from extoverflow/mkw-recomp ac72ec5 (MIT), where the title's memory thread calls it; here the memory
-// governor's thread does (vk_headroom.c). The SDK this tree builds with (611893fc) has no ps5_heap_trim, and the PS5
-// link refuses a weak undefined reference ("no public SDK stub exports required symbol"), so this is a weak definition
-// of our own that does nothing and notes it: a newer SDK's real ps5_heap_trim, in the same object as the heap the
-// title links anyway, overrides it. plat_heap_trim_available says which one runs (logged once).
-static volatile int heap_trim_missing = -1;
-__attribute__((weak, noinline)) void ps5_heap_trim(void) { heap_trim_missing = 1; }
-void plat_heap_trim(void) { ps5_heap_trim(); }
-int plat_heap_trim_available(void) {
-    if (heap_trim_missing < 0) heap_trim_missing = 0, ps5_heap_trim();   // a real trim leaves it 0
-    return !heap_trim_missing;
+// The call is from extoverflow/mkw-recomp ac72ec5 (MIT), where the title's memory thread makes it; here the memory
+// governor's thread does (vk_headroom.c). The SDK this tree builds with (611893fc) has no ps5_heap_trim, but its
+// dlmalloc has mspace_trim: the final link wraps create_mspace (build_game.py, prepare_ps5.py), so the arenas are
+// known here, and this weak definition trims each under its own lock. A newer SDK's real ps5_heap_trim overrides it.
+// What it gives back is small: 8 to 24 MiB at a time in a 3-player cup (cold-trim, 22/12/2026). It does not undo a start
+// that compiles every pipeline: 3541 of them left the heap at 1824 MiB (cold2-trim), 784-864 in starts with a cache, and
+// no trim got any of it, as an arena returns whole segments only and long-lived blocks lie in all of them (issue 119).
+#define HEAP_ARENAS_MAX 16u              // the SDK makes 8
+#define HEAP_TRIM_PAD ((size_t)4 << 20)  // free bytes an arena keeps at its top: the next small blocks map nothing
+void *__real_create_mspace(size_t capacity, int locked);
+int mspace_trim(void *space, size_t pad);
+static void *heap_arenas[HEAP_ARENAS_MAX];
+static uint32_t heap_narenas;
+
+__attribute__((used)) void *__wrap_create_mspace(size_t capacity, int locked) {
+    void *m = __real_create_mspace(capacity, locked);
+    if (m && locked) {   // (without its lock an arena is its owner's alone)
+        uint32_t i = __atomic_fetch_add(&heap_narenas, 1, __ATOMIC_RELAXED);
+        if (i < HEAP_ARENAS_MAX) __atomic_store_n(&heap_arenas[i], m, __ATOMIC_RELEASE);
+    }
+    return m;
 }
+__attribute__((weak, noinline)) void ps5_heap_trim(void) {
+    for (uint32_t i = 0; i < HEAP_ARENAS_MAX; i++) {
+        void *m = __atomic_load_n(&heap_arenas[i], __ATOMIC_ACQUIRE);
+        if (m) mspace_trim(m, HEAP_TRIM_PAD);
+    }
+}
+void plat_heap_trim(void) { ps5_heap_trim(); }
