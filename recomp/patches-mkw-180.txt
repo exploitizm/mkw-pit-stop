@@ -256,3 +256,8 @@ set motionbatch MKW_MOTION_BATCH_PATCH 0
 site motionbatch main 7c2a04 1e270101 94c0b8c3   # fmov s1,w8 -> bl host_motion_budget (patch page + 0xd10)
 site motionbatch main 162e7c 1e270101 94da37a5   # batch count
 site motionbatch main 162f20 1e270121 94da377c   # poses per dispatch
+
+# The score of one road step against every road of the course (main+0x2155ef0, called only here) in host code, as 1.9.0's
+# set of the same name (patches-mkw-190.txt): the same function, equal to core/boot/road_score.c to the bit.
+set roadscore MKW_ROAD_SCORE 1
+site roadscore main 2155800 940001bc 945a6d3c   # bl main+0x2155ef0 -> host_road_score (page + 0xcf0)

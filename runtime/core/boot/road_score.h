@@ -1,4 +1,4 @@
-// The road score of main+0x2183410 (1.9.0) in host code, with the same result to the bit: road_score.c.
+// The road score of main+0x2183410 (1.9.0; 1.8.0: main+0x2155ef0) in host code, with the same result to the bit: road_score.c.
 #pragma once
 #include <stdint.h>
 
