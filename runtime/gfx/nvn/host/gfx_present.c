@@ -1315,8 +1315,7 @@ static void present_image(VkImage src, VkImageLayout layout, VkFormat fmt, int w
 // no window at all, only mkw.exe in the Task Manager (issue #36). Not with MKW_GPU=null, nor while the boot screen
 // shows (its frames already keep the window alive; a black one in between would flash).
 void gfx_window_early(void) {
-    const char *gpu = cfg_get("MKW_GPU");
-    if (gpu && !strcmp(gpu, "null")) return;
+    if (gfx_without_vulkan()) return;
     if (boot_screen_active()) return;
     present_image_ex(VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED, VK_FORMAT_UNDEFINED, 0, 0, NULL, 0, 0);
 }
@@ -1331,8 +1330,7 @@ int gfx_window_boot_present(void) {
 }
 
 void gfx_window_placeholder_present(void) {
-    const char *gpu = cfg_get("MKW_GPU");
-    if (gpu && !strcmp(gpu, "null")) return;
+    if (gfx_without_vulkan()) return;
     present_image_ex(VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED, VK_FORMAT_UNDEFINED, 0, 0, NULL, 0, 1);
 }
 

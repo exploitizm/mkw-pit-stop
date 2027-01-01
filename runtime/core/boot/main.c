@@ -1153,8 +1153,19 @@ int main(int argc, char **argv) {
     cfg = (RtConfig){.exefs = rt_default_exefs, .romfs = rt_default_romfs, .profile = rt_default_profile,
                      .gpu = cfg_get("MKW_GPU")};
     portable_paths(&cfg);   // command-line paths below still win
-    if (cfg.gpu && strcmp(cfg.gpu, "null") && strcmp(cfg.gpu, "vulkan")) {
-        rt_logf("MKW_GPU must be null or vulkan, not '%s'\n", cfg.gpu);
+#ifdef MKW_AGC
+    const int agc = cfg.gpu && !strcmp(cfg.gpu, "agc");   // runtime/gfx/agc, in a build with ps5_agc
+#else
+    const int agc = 0;
+#endif
+    if (cfg.gpu && strcmp(cfg.gpu, "null") && strcmp(cfg.gpu, "vulkan") && !agc) {
+        rt_logf("MKW_GPU must be null or vulkan%s, not '%s'\n",
+#ifdef MKW_AGC
+                ", or agc",
+#else
+                "",
+#endif
+                cfg.gpu);
         return 2;
     }
     // --replay DIR [options]: a capture (runtime/gfx/cap) through the back end, without the game

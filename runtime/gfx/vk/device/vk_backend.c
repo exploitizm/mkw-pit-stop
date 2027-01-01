@@ -25,6 +25,9 @@
 #include "cfg.h"
 #include "flight.h"
 #include "gfx.h"
+#ifdef MKW_AGC
+#include "agc_backend.h"
+#endif
 #include "hangwatch.h"
 #include "host.h"
 #include "nvn_api.h"
@@ -745,12 +748,18 @@ int vk_replay_async(void) {
 // The front end's view (nvn_api_core.c, nvn_api_cmd.c): replay is asynchronous only on this back end.
 // Not the null back end: the Vulkan one, wrapped or not (runtime/gfx/cap: a capture must not change how the run replays).
 int gfx_replay_async(void) {
+#ifdef MKW_AGC
+    if (gfx_backend() == &gfx_agc_backend) return 1;
+#endif
     return gfx_backend() != &gfx_null_backend && vk_replay_async();
 }
 
 // The newest submit number (nvn_submit_count) whose replay is done: recording copies it used may be freed.
 uint64_t gfx_replayed_submits(void) {
     if (!gfx_replay_async()) return nvn_submit_count();
+#ifdef MKW_AGC
+    if (gfx_backend() == &gfx_agc_backend) return agc_replayed_submits();
+#endif
     plat_mutex_lock_shared(&rl);
     uint64_t v = r_submit_done;
     plat_mutex_unlock_shared(&rl);

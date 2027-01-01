@@ -375,6 +375,7 @@ void frame_logic_hz_60(void);                              // patches.c: the ver
 int rt_ab(void);
 int rt_knob(const char *name, const char *def);
 #define RT_KNOB_ON(mode) ((mode) == 2 ? rt_ab() : (mode))
+void rt_heap_care(const char *who, uint64_t now);   // heap_care.c: the PS5 title heap trimmed and kept able to grow
 extern volatile uint64_t nvn_timestamp_last; // nvn_ext.c: the counter timestamp the game read last (ticks)
 void frame_step_present(uint64_t display_ns, int interval); // nvnQueuePresentTexture: the frame's display time and
                                                            // present interval (vsync ticks of MKW_LOGIC_HZ)

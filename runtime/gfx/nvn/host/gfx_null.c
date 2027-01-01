@@ -7,6 +7,10 @@
 #include <string.h>
 
 #include "cap.h"
+#ifdef MKW_AGC
+#include "agc_backend.h"
+#endif
+#include "cfg.h"
 #include "gfx.h"
 #include "hangwatch.h"
 #include "host.h"
@@ -32,9 +36,18 @@ const GfxBackend *gfx_backend(void) {
     const GfxBackend *b = __atomic_load_n(&chosen, __ATOMIC_ACQUIRE);
     if (b) return b;
     const char *gpu = rt_config()->gpu;
+#ifdef MKW_AGC
+    if (gpu && !strcmp(gpu, "agc")) b = &gfx_agc_backend;
+    else
+#endif
     b = gpu && !strcmp(gpu, "null") ? &gfx_null_backend : cap_wrap(&gfx_vulkan_backend);
     __atomic_store_n(&chosen, b, __ATOMIC_RELEASE);
     return b;
+}
+
+int gfx_without_vulkan(void) {
+    const char *gpu = cfg_get("MKW_GPU");
+    return gpu && (!strcmp(gpu, "null") || !strcmp(gpu, "agc"));
 }
 
 static uint64_t fence;
