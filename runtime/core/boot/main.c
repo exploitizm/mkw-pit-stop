@@ -1154,7 +1154,7 @@ int main(int argc, char **argv) {
                      .gpu = cfg_get("MKW_GPU")};
     portable_paths(&cfg);   // command-line paths below still win
 #ifdef MKW_AGC
-    const int agc = cfg.gpu && !strcmp(cfg.gpu, "agc");   // runtime/gfx/agc, in a build with ps5_agc
+    const int agc = cfg.gpu && !strcmp(cfg.gpu, "agc");   // runtime/gfx/agc, in a build with ProsperoDirect
 #else
     const int agc = 0;
 #endif

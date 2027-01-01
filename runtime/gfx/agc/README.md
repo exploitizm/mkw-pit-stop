@@ -1,10 +1,10 @@
 # runtime/gfx/agc
 
 `MKW_GPU=agc`: a second back end for the PS5 that records the GPU's packets itself, through the NVN2 adapter of
-ps5_agc (MIT, a library of its own), without Vulkan, RADV or VMA. Vulkan stays the default and the
+ProsperoDirect (MIT, a library of its own), without Vulkan, RADV or VMA. Vulkan stays the default and the
 fallback. **The library is not part of this repository**: a build without it leaves this folder's code out and refuses
-`MKW_GPU=agc`. With it: `tools/ps5/build_game.py --pagc DIR` (its checkout, for `include/pagc/`) and
-`--library .../libpagc.a`.
+`MKW_GPU=agc`. With it: `tools/ps5/build_game.py --pdirect DIR` (its checkout, for `include/pdirect/`) and
+`--library .../libpdirect.a`.
 
 | File | What it is |
 |---|---|
@@ -12,7 +12,7 @@ fallback. **The library is not part of this repository**: a build without it lea
 | `agc_backend.h` | The back end and what it needs of the front end |
 | `agc_prog_key.c`, `sha256.h` | The key under which a program's translation is found in the shader pack |
 
-It reads its shaders from a pack beside the title (`game.pagcz`, else `game.pagcp`), compiled from the prepared SPIR-V
+It reads its shaders from a pack beside the title (`game.pdpackz`, else `game.pdpack`), compiled from the prepared SPIR-V
 by the library's tools. Translate that SPIR-V with `tools/shaders/translate.py --mesh-own-sizes` into a folder of its
 own: the mesh programs then keep the vertices and triangles they declare, which smoke and skid marks need.
 

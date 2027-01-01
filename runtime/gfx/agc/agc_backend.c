@@ -1,12 +1,12 @@
-// MKW_GPU=agc: the graphics back end over ps5_agc's NVN2 adapter (pagc/nvn2.h), without Vulkan. PS5 only, and only in a build
-// with that library (tools/ps5/build_game.py --pagc, which defines MKW_AGC).
+// MKW_GPU=agc: the graphics back end over ProsperoDirect's NVN2 adapter (pdirect/nvn2.h), without Vulkan. PS5 only, and only in a build
+// with that library (tools/ps5/build_game.py --pdirect, which defines MKW_AGC).
 //
-// The op log is read in place: its records have the layout of pagc/nvn2_oplog.h (checked below). The game's threads only queue;
+// The op log is read in place: its records have the layout of pdirect/nvn2_oplog.h (checked below). The game's threads only queue;
 // one worker thread owns the adapter and runs submissions, registrations and presents in the order they came. Each submission
 // gets its fence value when it is queued. Memory the CPU can reach is used where it lies: backed and opened to the GPU when its
-// pool is made. Pools in the GPU window and physical pools get memory of ps5_agc's.
+// pool is made. Pools in the GPU window and physical pools get memory of ProsperoDirect's.
 //
-// Settings: MKW_AGC_PACK (/app0/game.pagcz, else game.pagcp), MKW_AGC_MISSING (/app0/logs/agc-missing.txt: shaders asked for but not in the pack),
+// Settings: MKW_AGC_PACK (/app0/game.pdpackz, else game.pdpack), MKW_AGC_MISSING (/app0/logs/agc-missing.txt: shaders asked for but not in the pack),
 // MKW_AGC_LOG=1 (every pool).
 #ifdef MKW_AGC
 #include <errno.h>
@@ -25,15 +25,15 @@
 #include "host.h"
 #include "nvn_api.h"
 #include "platform/platform.h"
-#include "pagc/nvn2.h"
+#include "pdirect/nvn2.h"
 #include "agc_backend.h"
 #include "sha256.h"
 #include "gate_ops.h"
 
-_Static_assert(sizeof(PagcNvn2Tex) == sizeof(tex_t) && sizeof(PagcNvn2View) == sizeof(view_t) && sizeof(PagcNvn2SampPar) == sizeof(samp_par) &&
-               sizeof(PagcNvn2Prog) == sizeof(prog_t) && sizeof(PagcNvn2CopyRegion) == sizeof(NVNcopyRegion) && sizeof(PagcNvn2OpHdr) == sizeof(op_hdr) &&
-               sizeof(PagcNvn2OpSetRt) == sizeof(p_set_rt), "pagc/nvn2_oplog.h and nvn_obj.h differ");
-_Static_assert((int)PAGC_NVN2_OP_COUNT == (int)OP_COUNT_, "op codes differ");
+_Static_assert(sizeof(PdirectNvn2Tex) == sizeof(tex_t) && sizeof(PdirectNvn2View) == sizeof(view_t) && sizeof(PdirectNvn2SampPar) == sizeof(samp_par) &&
+               sizeof(PdirectNvn2Prog) == sizeof(prog_t) && sizeof(PdirectNvn2CopyRegion) == sizeof(NVNcopyRegion) && sizeof(PdirectNvn2OpHdr) == sizeof(op_hdr) &&
+               sizeof(PdirectNvn2OpSetRt) == sizeof(p_set_rt), "pdirect/nvn2_oplog.h and nvn_obj.h differ");
+_Static_assert((int)PDIRECT_NVN2_OP_COUNT == (int)OP_COUNT_, "op codes differ");
 
 enum { QUEUE = 16384, FENCES = 4096 };
 enum { K_SUBMIT, K_PRESENT, K_TEXREG, K_SAMPREG, K_RELEASE, K_MAP };
@@ -49,11 +49,11 @@ typedef struct {
     struct Mapping *map;            // MAP: n of them
 } Item;
 typedef struct Mapping { uint64_t guest, physical, size; } Mapping;
-typedef struct { const pool_t *key; uint64_t lo, size; PagcMem own; uint8_t kind, mapped; } Pool;
+typedef struct { const pool_t *key; uint64_t lo, size; PdirectMem own; uint8_t kind, mapped; } Pool;
 enum { POOL_SHARED, POOL_OWN, POOL_VIRTUAL, POOL_PHYSICAL };
 
-static PagcDevice dev;
-static PagcNvn2 *nvn2;
+static PdirectDevice dev;
+static PdirectNvn2 *nvn2;
 static int started, opened_minus_w;
 static PlatMutex ql = PLAT_MUTEX_INIT, al = PLAT_MUTEX_INIT;           // the queue; the adapter (al is taken first where both are)
 static PlatCond qcv = PLAT_COND_INIT;
@@ -79,7 +79,7 @@ typedef struct {
     uint32_t stage, color_format, instance_rate, alpha_func, agcsh_off, agcsh_size, storage_off, storage_count;
     uint8_t cs_push_dwords, cs_uniforms, cs_storages, cs_textures, cs_images, has_task, cull, has_reads;   // has_reads: of a vertex shader, cs_push_dwords and cs_uniforms are the mask of the attributes it reads
 } PackEntry;
-_Static_assert(sizeof(PackEntry) == 72, "pagcp entry");
+_Static_assert(sizeof(PackEntry) == 72, "pdpack entry");
 static int pack_fd = -1;
 static PackEntry *entry;
 static uint32_t entries, *entry_at, entry_cap, missing;
@@ -102,7 +102,7 @@ static int read_at(void *to, uint64_t n, uint64_t at) {
     }
     return 1;
 }
-// A pack for memory (PAGCZ01, tools: packz.py): every shader is a zstd block of all its variants, with one dictionary for all. It is kept
+// A pack for memory (PAGCZ01, from the library's tools/pdpack.py): every shader is a zstd block of all its variants, with one dictionary for all. It is kept
 // whole, a sixth of the size: reading a shader from the drive when it is first drawn took 0.3 ms, and a race begins with 200 of them.
 typedef struct { uint64_t at; uint32_t packed, whole; } PackBlock;
 static uint8_t *pack;                                                    // NULL: a pack that is read from its file
@@ -138,14 +138,14 @@ static void pack_load(const char *path) {
     if (!b) rt_fatal("agc: out of memory (shader pack)");
     memcpy(b, pack + from_block, blocks * sizeof *b), pack_block = b;
     for (uint32_t i = 0; i < n; i++)
-        if (pack_of[i] >= blocks || (uint64_t)entry[i].agcsh_off + entry[i].agcsh_size > b[pack_of[i]].whole || entry[i].storage_off + (uint64_t)entry[i].storage_count * sizeof(PagcNvn2Storage) > b[pack_of[i]].whole) rt_fatal("agc: the shader pack %s is damaged", path);
+        if (pack_of[i] >= blocks || (uint64_t)entry[i].agcsh_off + entry[i].agcsh_size > b[pack_of[i]].whole || entry[i].storage_off + (uint64_t)entry[i].storage_count * sizeof(PdirectNvn2Storage) > b[pack_of[i]].whole) rt_fatal("agc: the shader pack %s is damaged", path);
     for (uint64_t i = 0; i < blocks; i++) if (b[i].at + b[i].packed > (uint64_t)size - from_data) rt_fatal("agc: the shader pack %s is damaged", path);
     pack_dict = ZSTD_createDDict(pack + from_dict, h[5]), pack_ctx = ZSTD_createDCtx();
     if (!pack_dict || !pack_ctx) rt_fatal("agc: out of memory (shader pack)");
 }
 static void pack_open(void) {
     const char *path = cfg_get("MKW_AGC_PACK");
-    if (!path || !*path) path = access("/app0/game.pagcz", R_OK) ? "/app0/game.pagcp" : "/app0/game.pagcz";
+    if (!path || !*path) path = access("/app0/game.pdpackz", R_OK) ? "/app0/game.pdpack" : "/app0/game.pdpackz";
     PackHead h;
     pack_fd = open(path, O_RDONLY);
     if (pack_fd < 0 || !read_at(&h, sizeof h, 0)) rt_fatal("agc: no shader pack at %s (MKW_AGC_PACK)", path);
@@ -163,7 +163,7 @@ static void pack_open(void) {
     }
     rt_log("agc: %u shaders in %s", entries, path);
 }
-static void note_missing(const uint8_t *key, int stage, const PagcNvn2Variant *v, int task) {
+static void note_missing(const uint8_t *key, int stage, const PdirectNvn2Variant *v, int task) {
     static const char *const NAME[] = {"vs", "fs", "gs", "tcs", "tes", "cs", "task", "mesh"};
     const char *path = cfg_get("MKW_AGC_MISSING");
     char hex[65];
@@ -189,14 +189,14 @@ static void walk_shader(const uint8_t *key, const void *control) {
     if (!strncmp(hex, w, strlen(w))) walk_code[walk_codes++] = control;
 }
 static uint64_t key_ns, key_bytes, read_ns, read_bytes;                  // of loading shaders: finding their names, and reading them from the pack
-static int shader(void *ctx, const PagcNvn2Prog *prog, int stage, const PagcNvn2Variant *v, PagcNvn2Shader *out) {
+static int shader(void *ctx, const PdirectNvn2Prog *prog, int stage, const PdirectNvn2Variant *v, PdirectNvn2Shader *out) {
     (void)ctx;
     int at = -1, task = 0;
     for (uint32_t i = 0; i < prog->nstage && i < 6; i++) {
         if (!prog->sd[i].control || !prog->sd[i].data) continue;
         const int s = nvn2_prog_stage_of((const uint8_t *)(uintptr_t)prog->sd[i].control);
         if (s == stage) at = (int)i;
-        if (s == PAGC_NVN2_STAGE_TASK) task = 1;
+        if (s == PDIRECT_NVN2_STAGE_TASK) task = 1;
     }
     if (at < 0) return -1;
     const uint8_t *control = (const uint8_t *)(uintptr_t)prog->sd[at].control, *code = (const uint8_t *)(uintptr_t)prog->sd[at].data;
@@ -214,23 +214,23 @@ static int shader(void *ctx, const PagcNvn2Prog *prog, int stage, const PagcNvn2
     for (uint32_t cull = v->cull != 0, pass = 0; pass <= (uint32_t)(v->cull != 0); pass++, cull = 0)   // a pack without the one that culls: the plain one will do
     for (uint32_t k = entry_hash(key, (uint32_t)stage, v->color_format, v->alpha_func) & (entry_cap - 1); entry_at[k]; k = (k + 1) & (entry_cap - 1)) {
         const PackEntry *e = &entry[entry_at[k] - 1];
-        if (e->stage != (uint32_t)stage || e->color_format != v->color_format || !rate_fits(e, v->instance_rate) || e->alpha_func != v->alpha_func || e->cull != cull || (stage == PAGC_NVN2_STAGE_MESH && e->has_task != task) || memcmp(e->key, key, 32)) continue;
+        if (e->stage != (uint32_t)stage || e->color_format != v->color_format || !rate_fits(e, v->instance_rate) || e->alpha_func != v->alpha_func || e->cull != cull || (stage == PDIRECT_NVN2_STAGE_MESH && e->has_task != task) || memcmp(e->key, key, 32)) continue;
         uint8_t *m = malloc(e->agcsh_size);
-        PagcNvn2Storage *st = e->storage_count ? malloc(e->storage_count * sizeof *st) : NULL;
+        PdirectNvn2Storage *st = e->storage_count ? malloc(e->storage_count * sizeof *st) : NULL;
         const uint8_t *whole = pack ? unpack(pack_of[e - entry]) : NULL;
         if (m && (st || !e->storage_count) && whole) memcpy(m, whole + e->agcsh_off, e->agcsh_size), e->storage_count ? (void)memcpy(st, whole + e->storage_off, e->storage_count * sizeof *st) : (void)0;
         else if (!m || !read_at(m, e->agcsh_size, e->agcsh_off) || (e->storage_count && (!st || !read_at(st, e->storage_count * sizeof *st, e->storage_off))))
             rt_fatal("agc: cannot read a shader from the pack");
         read_ns += kern_now_ns() - t1, read_bytes += e->agcsh_size;
-        *out = (PagcNvn2Shader){.agcsh = m, .size = e->agcsh_size, .constants = bytes ? code + from : NULL, .constant_bytes = bytes, .storage = st, .storage_count = e->storage_count,
-                                .cs_push_dwords = e->has_reads ? 0 : e->cs_push_dwords, .cs_uniforms = e->has_reads ? 0 : e->cs_uniforms, .cs_storages = e->cs_storages, .cs_textures = e->cs_textures, .cs_images = e->cs_images};
+        *out = (PdirectNvn2Shader){.agcsh = m, .size = e->agcsh_size, .constants = bytes ? code + from : NULL, .constant_bytes = bytes, .storage = st, .storage_count = e->storage_count,
+                                   .cs_push_dwords = e->has_reads ? 0 : e->cs_push_dwords, .cs_uniforms = e->has_reads ? 0 : e->cs_uniforms, .cs_storages = e->cs_storages, .cs_textures = e->cs_textures, .cs_images = e->cs_images};
         return 1;
     }
     note_missing(key, stage, v, task);
     return 0;
 }
 static void line(void *ctx, const char *text) { (void)ctx, rt_log("agc: %s", text); }
-static void parallel(void *ctx, void (*work)(void *arg, uint32_t i), void *arg, uint32_t count) { (void)ctx, pagc_parallel(work, arg, count); }
+static void parallel(void *ctx, void (*work)(void *arg, uint32_t i), void *arg, uint32_t count) { (void)ctx, pdirect_parallel(work, arg, count); }
 
 // ---- memory ----
 static Pool *pool_of(const pool_t *key) {
@@ -238,9 +238,9 @@ static Pool *pool_of(const pool_t *key) {
         if (pools[i].key == key) return &pools[i];
     return NULL;
 }
-static void check(PagcResult r, const char *what) {
+static void check(PdirectResult r, const char *what) {
     static int said;
-    if (r && said++ < 100) rt_log("agc: %s: %s (%s)", what, pagc_result_name(r), dev.error);
+    if (r && said++ < 100) rt_log("agc: %s: %s (%s)", what, pdirect_result_name(r), dev.error);
 }
 static void start(void);
 static uint64_t holding;                 // 1: a frame is done and waits for its time
@@ -293,17 +293,17 @@ static int agc_pool_init(pool_t *p) {
     const uint64_t t0 = kern_now_ns();
     plat_mutex_lock(&al);
     __atomic_fetch_add(&tr_held_ns, kern_now_ns() - t0, __ATOMIC_RELAXED);
-    PagcResult r = PAGC_OK;
+    PdirectResult r = PDIRECT_OK;
     if (n.kind == POOL_OWN) {
-        r = pagc_mem_alloc(&dev, PAGC_HEAP_MAIN, (n.size + 0xffff) & ~0xffffull, 65536, &n.own);
-        if (!r) r = pagc_nvn2_map(nvn2, n.lo, n.size, n.own.cpu, n.own.gpu, !(p->flags & NVN_MEMORY_POOL_FLAGS_CPU_CACHED));
+        r = pdirect_mem_alloc(&dev, PDIRECT_HEAP_MAIN, (n.size + 0xffff) & ~0xffffull, 65536, &n.own);
+        if (!r) r = pdirect_nvn2_map(nvn2, n.lo, n.size, n.own.cpu, n.own.gpu, !(p->flags & NVN_MEMORY_POOL_FLAGS_CPU_CACHED));
         if (!r) own_bytes += n.size, n.mapped = 1;
     } else if (n.kind == POOL_SHARED) {
         const uint64_t lo = n.lo & ~0xfffull, hi = (n.lo + n.size + 0xfff) & ~0xfffull;   // no more than the pool: a thread's stack may lie next to it
-        r = pagc_nvn2_map(nvn2, lo, hi - lo, (void *)(uintptr_t)lo, lo, PAGC_NVN2_MAP_LAZY | (p->flags & NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS ? PAGC_NVN2_MAP_GPU_ONLY : 0));
+        r = pdirect_nvn2_map(nvn2, lo, hi - lo, (void *)(uintptr_t)lo, lo, PDIRECT_NVN2_MAP_LAZY | (p->flags & NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS ? PDIRECT_NVN2_MAP_GPU_ONLY : 0));
         if (!r) n.mapped = 1;
     }
-    if (r) rt_log("agc: pool %#llx+%#llx flags %#x: %s (%s)", (unsigned long long)n.lo, (unsigned long long)n.size, p->flags, pagc_result_name(r), dev.error);
+    if (r) rt_log("agc: pool %#llx+%#llx flags %#x: %s (%s)", (unsigned long long)n.lo, (unsigned long long)n.size, p->flags, pdirect_result_name(r), dev.error);
     if (npools == cap_pools) {
         cap_pools = cap_pools ? cap_pools * 2 : 256;
         if (!(pools = realloc(pools, (size_t)cap_pools * sizeof *pools))) rt_fatal("agc: out of memory (pools)");
@@ -320,10 +320,10 @@ static void agc_pool_fini(pool_t *p) {
     Pool *n = pool_of(p);
     if (n) {
         if (n->mapped) {
-            check(pagc_nvn2_finish(nvn2), "waiting for a pool");
-            pagc_nvn2_unmap(nvn2, n->kind == POOL_SHARED ? n->lo & ~0xfffull : n->lo);
+            check(pdirect_nvn2_finish(nvn2), "waiting for a pool");
+            pdirect_nvn2_unmap(nvn2, n->kind == POOL_SHARED ? n->lo & ~0xfffull : n->lo);
         }
-        if (n->kind == POOL_OWN && n->mapped) check(pagc_mem_retire(&dev, &n->own, (PagcFence){dev.submitted}), "a pool's memory"), own_bytes -= n->size;
+        if (n->kind == POOL_OWN && n->mapped) check(pdirect_mem_retire(&dev, &n->own, (PdirectFence){dev.submitted}), "a pool's memory"), own_bytes -= n->size;
         if (n->kind == POOL_SHARED && n->mapped) {
             const uint64_t lo = n->lo & ~0xfffull, hi = (n->lo + n->size + 0xfff) & ~0xfffull;
             int shared = 0;                                             // a page at the edge may belong to a neighbour, too
@@ -339,7 +339,7 @@ static void agc_pool_fini(pool_t *p) {
 static uint64_t put(Item *it);
 static void map_virtual(const Mapping *m, int n) {
     for (int i = 0; i < n; i++) {
-        check(pagc_nvn2_map_virtual(nvn2, m[i].guest, m[i].physical, m[i].size), "MapVirtual");
+        check(pdirect_nvn2_map_virtual(nvn2, m[i].guest, m[i].physical, m[i].size), "MapVirtual");
         static uint64_t mib[2], calls[2]; static int told;
         const int large = m[i].size >= 2 << 20;
         mib[large] += m[i].size, calls[large]++;
@@ -385,7 +385,7 @@ static void watch_add(void *ctx, uint64_t at, uint64_t bytes) {
 // MKW_AGC_TRACE: whose storage it was that many pages were written of at once.
 static Range told_range;
 static int told_n;
-static void tell_image(void *ctx, const PagcNvn2Tex *t, uint64_t bytes, uint32_t format, uint32_t idle, int released) {
+static void tell_image(void *ctx, const PdirectNvn2Tex *t, uint64_t bytes, uint32_t format, uint32_t idle, int released) {
     (void)ctx;
     if (t->mem >= told_range.hi || t->mem + t->L.size <= told_range.lo || told_n++ >= 6) return;
     rt_log("agc:   %#llx + %llu KiB, format %#x as %u, %d x %d x %d, flags %#x, holds %llu KiB, unused for %u submissions, released %d", (unsigned long long)t->mem, (unsigned long long)(t->L.size >> 10), t->d.format, format,
@@ -398,7 +398,7 @@ static void watch_tell(uint64_t all, uint64_t most, int at) {
     told_range = watch[at], told_n = 0;
     rt_log("agc: burst at frame %llu: %llu pages of 4 KiB written, %llu of them in %#llx + %llu KiB", (unsigned long long)frames, (unsigned long long)all, (unsigned long long)most, (unsigned long long)told_range.lo,
            (unsigned long long)((told_range.hi - told_range.lo) >> 10));
-    pagc_nvn2_list_images(nvn2, tell_image, NULL);
+    pdirect_nvn2_list_images(nvn2, tell_image, NULL);
 }
 static int by_lo(const void *a, const void *b) { const Range *x = a, *y = b; return (x->lo > y->lo) - (x->lo < y->lo); }
 // MKW_AGC_IDLE=N (0: off; 60 was measured): textures no submission used for longer than N of them are not watched, nor those the game released. The game
@@ -415,7 +415,7 @@ static void watch_anew(void) {
         Range *r = realloc(was_watched, (size_t)(nwatch + 1) * sizeof *r);
         if (r) was_watched = r, memcpy(r, watch, (size_t)nwatch * sizeof *r), nwas = nwatch;
     }
-    nwatch = 0, pagc_nvn2_list_watched(nvn2, (uint32_t)watch_idle, watch_add, NULL), watch_sorted = 0;
+    nwatch = 0, pdirect_nvn2_list_watched(nvn2, (uint32_t)watch_idle, watch_add, NULL), watch_sorted = 0;
 }
 static void watch_let_go(void) {                                         // what was watched and is not any longer: writable again, in one go
     const uint64_t t0 = kern_now_ns();
@@ -456,7 +456,7 @@ static void watch_look(uint64_t put_at) {                                // put_
         nwatch = k, watch_sorted = 1, watch_let_go();
     } else if (news == news_was && hots < HOTS) {                        // only pages that are written all the time were left writable
         for (uint32_t i = 0; i < hots; i++)
-            if (prot_watch_dirty(hot[i], 4096)) pagc_nvn2_guest_written(nvn2, hot[i], 4096);
+            if (prot_watch_dirty(hot[i], 4096)) pdirect_nvn2_guest_written(nvn2, hot[i], 4096);
         watch_calm++, watch_calm_ns += kern_now_ns() - t0, watch_ns += kern_now_ns() - t0;
         return;
     }
@@ -469,9 +469,9 @@ static void watch_look(uint64_t put_at) {                                // put_
         const uint64_t t1 = kern_now_ns();
         const uint64_t n = plat_mem_written(watch[i].lo, watch[i].hi - watch[i].lo, page, 4096, 1);
         watch_scan_ns += kern_now_ns() - t1;
-        if (n == UINT64_MAX || n >= 4096) { hots = HOTS, pagc_nvn2_guest_written(nvn2, watch[i].lo, watch[i].hi - watch[i].lo); continue; }
+        if (n == UINT64_MAX || n >= 4096) { hots = HOTS, pdirect_nvn2_guest_written(nvn2, watch[i].lo, watch[i].hi - watch[i].lo); continue; }
         for (uint64_t k = 0; k < n; k++) {
-            pagc_nvn2_guest_written(nvn2, page[k], 4096);
+            pdirect_nvn2_guest_written(nvn2, page[k], 4096);
             if (hots < HOTS) hot[hots++] = page[k];
         }
         watch_pages += n, watch_hits += n != 0, all += n;
@@ -487,7 +487,7 @@ static uint64_t tr_fence_ns, tr_ready_ns, tr_prior_ns;
 static uint64_t tr_issue_ns, tr_over_ns;                                // of the first: until the worker had sent it; that the thread slept longer than it asked for
 uint64_t prot_watch_faults(int reset);
 static uint64_t tr_faults(void) { return prot_watch_faults(0); }
-static void trace_row(uint64_t frame, const PagcNvn2Stats *s, uint64_t cpu, uint64_t worked, uint64_t put_at) {
+static void trace_row(uint64_t frame, const PdirectNvn2Stats *s, uint64_t cpu, uint64_t worked, uint64_t put_at) {
     static int on = -1, n;
     enum { COLS = 14 };
     static uint64_t w[COLS];
@@ -514,17 +514,17 @@ static void pace_row(uint64_t frame, const Item *it) {
     if (on < 0) on = cfg_get("MKW_AGC_TRACE") && *cfg_get("MKW_AGC_TRACE") != '0';
     if (!on) return;
 #define REL(x) ((x) ? (long long)((int64_t)((x) - was) / 100000) : 0ll)
-    if (was) at += snprintf(line + at, sizeof line - (size_t)at, "%lld,%lld,%lld,%lld,%lld%s,%lld,%lld ", REL(it->called), REL(it->put_at), REL(it->at), REL(held_from), REL(held_to), held_short ? "s" : "", REL(kern_now_ns()), (long long)!pagc_display_ready(&dev, 0));
+    if (was) at += snprintf(line + at, sizeof line - (size_t)at, "%lld,%lld,%lld,%lld,%lld%s,%lld,%lld ", REL(it->called), REL(it->put_at), REL(it->at), REL(held_from), REL(held_to), held_short ? "s" : "", REL(kern_now_ns()), (long long)!pdirect_display_ready(&dev, 0));
 #undef REL
     was = it->put_at;
     if (++n == 30) rt_log("agcpace %llu: %s", (unsigned long long)frame, line), n = 0, at = 0;
 }
 
 // ---- the worker ----
-typedef struct { struct { uint32_t count, idle, released; uint64_t bytes, idle_bytes; } of[6]; const PagcNvn2Tex *big[256]; uint64_t bytes[256]; } Census;
-static void census_add(void *ctx, const PagcNvn2Tex *t, uint64_t bytes, uint32_t format, uint32_t idle, int released) {
+typedef struct { struct { uint32_t count, idle, released; uint64_t bytes, idle_bytes; } of[6]; const PdirectNvn2Tex *big[256]; uint64_t bytes[256]; } Census;
+static void census_add(void *ctx, const PdirectNvn2Tex *t, uint64_t bytes, uint32_t format, uint32_t idle, int released) {
     Census *c = ctx;
-    const PagcFormatInfo f = pagc_format_info(format);
+    const PdirectFormatInfo f = pdirect_format_info(format);
     const int astc = t->d.format >= 0x79 && t->d.format <= 0x94, k = f.depth || f.stencil ? 0 : t->d.flags & NVN_TEXTURE_FLAGS_COMPRESSIBLE ? 1 : astc ? f.bytes == 8 ? 2 : f.bytes == 16 ? 3 : 4 : 5;
     if (t->d.flags & NVN_TEXTURE_FLAGS_SPARSE) rt_log("agc: sparse image at %#llx, format %#x, %d x %d x %d: %llu MiB of pages, unused for %u submissions, released %d", (unsigned long long)t->mem, t->d.format, t->d.width, t->d.height, t->d.depth, (unsigned long long)(bytes >> 20), idle, released);
     c->of[k].count++, c->of[k].bytes += bytes, c->of[k].released += (uint32_t)released;
@@ -538,12 +538,12 @@ static void census(void) {
     static const char *const NAME[] = {"depth", "targets", "ASTC as BC1", "ASTC as BC7", "ASTC as RGBA8", "other"};
     static Census c;
     memset(&c, 0, sizeof c);
-    pagc_nvn2_list_images(nvn2, census_add, &c);
+    pdirect_nvn2_list_images(nvn2, census_add, &c);
     for (int i = 0; i < 6; i++)
         rt_log("agc: images: %s: %u, %llu MiB; unused for 600 submissions %u, %llu MiB; released %u", NAME[i], c.of[i].count, (unsigned long long)(c.of[i].bytes >> 20), c.of[i].idle, (unsigned long long)(c.of[i].idle_bytes >> 20), c.of[i].released);
     if (cfg_get("MKW_AGC_LOG"))
         for (int i = 0; i < 256 && c.big[i]; i++) {
-            const PagcNvn2TexDesc *d = &c.big[i]->d;
+            const PdirectNvn2TexDesc *d = &c.big[i]->d;
             rt_log("agc: image %d: %llu KiB at %#llx, storage %llu KiB, format %#x, target %d, %d x %d x %d, %d levels, %d samples, flags %#x", i, (unsigned long long)(c.bytes[i] >> 10), (unsigned long long)c.big[i]->mem,
                    (unsigned long long)(c.big[i]->L.size >> 10), d->format, d->target, d->width, d->height, d->depth, d->levels, d->samples, d->flags);
         }
@@ -558,12 +558,12 @@ static int spans_every(void) {
     if (n < 0) n = cfg_get("MKW_AGC_SPANS") ? atoi(cfg_get("MKW_AGC_SPANS")) : 0;
     return n;
 }
-static struct { PagcNvn2Span s; uint64_t n; } sp_sum[256];
+static struct { PdirectNvn2Span s; uint64_t n; } sp_sum[256];
 static int sp_n, sp_on, sp_frames;
-static void spans_timed(void *ctx, const PagcNvn2Span *s, uint32_t count) {
+static void spans_timed(void *ctx, const PdirectNvn2Span *s, uint32_t count) {
     (void)ctx;
     for (uint32_t i = 0; sp_on && i < count; i++) {
-        const uint64_t id = s[i].kind == PAGC_NVN2_SPAN_PASS ? 0 : s[i].id;
+        const uint64_t id = s[i].kind == PDIRECT_NVN2_SPAN_PASS ? 0 : s[i].id;
         int k = 0;
         while (k < sp_n && (sp_sum[k].s.kind != s[i].kind || sp_sum[k].s.w != s[i].w || sp_sum[k].s.h != s[i].h || sp_sum[k].s.id != id)) k++;
         if (k == 256) k = 255;
@@ -571,23 +571,23 @@ static void spans_timed(void *ctx, const PagcNvn2Span *s, uint32_t count) {
         sp_sum[k].s.ns += s[i].ns, sp_sum[k].n++;
     }
 }
-static int by_span(const void *a, const void *b) { const PagcNvn2Span *x = a, *y = b; return (x->ns < y->ns) - (x->ns > y->ns); }   // the span comes first in sp_sum
+static int by_span(const void *a, const void *b) { const PdirectNvn2Span *x = a, *y = b; return (x->ns < y->ns) - (x->ns > y->ns); } // the span comes first in sp_sum
 static void spans_frame(uint64_t frame) {                                // after the present of `frame`, with al
     const int every = spans_every();
     if (every <= 0 || (frame % (uint64_t)every > 1 && every > 1)) return;
-    check(pagc_nvn2_finish(nvn2), "finish for the pass times");
+    check(pdirect_nvn2_finish(nvn2), "finish for the pass times");
     if (sp_on && ++sp_frames == 20) {
         char b[2400];
         int at = 0;
         uint64_t all = 0, cs = 0;
-        for (int i = 0; i < sp_n; i++) all += sp_sum[i].s.ns, cs += sp_sum[i].s.kind == PAGC_NVN2_SPAN_COMPUTE ? sp_sum[i].s.ns : 0;
+        for (int i = 0; i < sp_n; i++) all += sp_sum[i].s.ns, cs += sp_sum[i].s.kind == PDIRECT_NVN2_SPAN_COMPUTE ? sp_sum[i].s.ns : 0;
         qsort(sp_sum, (size_t)sp_n, sizeof *sp_sum, by_span);
         for (int i = 0; i < sp_n && i < 40 && at < (int)sizeof b - 90; i++) {
-            const PagcNvn2Span *s = &sp_sum[i].s;
+            const PdirectNvn2Span *s = &sp_sum[i].s;
             const double ms = (double)s->ns / 1e6 / sp_frames, n = (double)sp_sum[i].n / sp_frames;
-            if (s->kind == PAGC_NVN2_SPAN_PASS) at += snprintf(b + at, sizeof b - (size_t)at, "; %ux%u %.2f (%.1f passes)", s->w, s->h, ms, n);
-            else if (s->kind == PAGC_NVN2_SPAN_COMPUTE) at += snprintf(b + at, sizeof b - (size_t)at, "; compute %llx %.2f (%.1f)", (unsigned long long)s->id, ms, n);
-            else if (s->kind == PAGC_NVN2_SPAN_CLEAR) at += snprintf(b + at, sizeof b - (size_t)at, "; clear %llu %ux%u %.2f (%.1f)", (unsigned long long)s->id, s->w, s->h, ms, n);
+            if (s->kind == PDIRECT_NVN2_SPAN_PASS) at += snprintf(b + at, sizeof b - (size_t)at, "; %ux%u %.2f (%.1f passes)", s->w, s->h, ms, n);
+            else if (s->kind == PDIRECT_NVN2_SPAN_COMPUTE) at += snprintf(b + at, sizeof b - (size_t)at, "; compute %llx %.2f (%.1f)", (unsigned long long)s->id, ms, n);
+            else if (s->kind == PDIRECT_NVN2_SPAN_CLEAR) at += snprintf(b + at, sizeof b - (size_t)at, "; clear %llu %ux%u %.2f (%.1f)", (unsigned long long)s->id, s->w, s->h, ms, n);
             else at += snprintf(b + at, sizeof b - (size_t)at, "; outside %.2f", ms);
         }
         rt_log("agc: GPU ms per frame by pass size and compute program at frame %llu (all %.2f; compute %.2f)%s", (unsigned long long)frame, (double)all / 1e6 / sp_frames, (double)cs / 1e6 / sp_frames, b);
@@ -598,13 +598,13 @@ static void spans_frame(uint64_t frame) {                                // afte
 static int front_waits, catch_up;                                                      // MKW_AGC_OFF 32: the game waits for that
 static uint64_t shift_sum, shift_n, late_sum;                              // of the time reports
 static void frame_log(void) {
-    static PagcNvn2Stats was;
+    static PdirectNvn2Stats was;
     static uint64_t flush_was, calls_was, suspend_was, t_was, w_was, f_was, sub_was, work_was, cpu_was;
-    PagcNvn2Stats s;
+    PdirectNvn2Stats s;
     if (t_was && kern_now_ns() - t_was < 5000000000ull) return;
-    pagc_nvn2_stats(nvn2, &s);
-    PagcMemStats m;
-    pagc_mem_stats(&dev, PAGC_HEAP_COUNT_, &m);
+    pdirect_nvn2_stats(nvn2, &s);
+    PdirectMemStats m;
+    pdirect_mem_stats(&dev, PDIRECT_HEAP_COUNT_, &m);
     const uint64_t now = kern_now_ns(), d = s.draws - was.draws, k = frames - f_was;
     const double each = 1e-6 / (double)(k ? k : 1);
     if (t_was) {
@@ -621,7 +621,7 @@ static void frame_log(void) {
         lag_sum = lag_n = lag_most = lag_over = 0;
         static uint64_t looks_was, hits_was, pages_was;
         rt_log("agc: watch: %d ranges, %.1f looks a frame, %.1f ranges and %.1f pages written; so far %llu looks, %llu without a write (%.1f ms), %.1f ms of %.1f in the kernel layer, %llu faults, %llu hot", nwatch, (double)(watch_looks - looks_was) * each * 1e6, (double)(watch_hits - hits_was) * each * 1e6, (double)(watch_pages - pages_was) * each * 1e6, (unsigned long long)watch_looks, (unsigned long long)watch_calm, (double)watch_calm_ns / 1e6, (double)watch_scan_ns / 1e6, (double)watch_ns / 1e6, (unsigned long long)plat_mem_write_watch_faults(0), (unsigned long long)plat_mem_write_watch_hot_skips(0));
-        { PagcNvn2Stats h; pagc_nvn2_stats(nvn2, &h);
+        { PdirectNvn2Stats h; pdirect_nvn2_stats(nvn2, &h);
           rt_log("agc: so far %llu textures read again, %llu of them only where written, %llu MiB in %.1f ms", (unsigned long long)h.hashes, (unsigned long long)h.part_checks, (unsigned long long)(h.hash_bytes >> 20), (double)h.hash_ns / 1e6); }
         if (watch_idle > 0) rt_log("agc: watch: %llu ranges, %llu MiB, let go so far, in %.1f ms", (unsigned long long)let_go, (unsigned long long)(let_go_bytes >> 20), (double)let_go_ns / 1e6);
         if (prot_watch_opened()) rt_log("agc: watch: %llu pages opened with the rest of their block so far", (unsigned long long)prot_watch_opened());
@@ -671,7 +671,7 @@ static int time_report(void *ctx, uint64_t addr) {
 // a fence is noticed a little after its time, sometimes hardly.
 static uint64_t ended_at(uint32_t fence, uint64_t now) {
     static uint64_t least[2] = {~0ull, ~0ull}, since;
-    const uint64_t t = pagc_nvn2_ended(nvn2, (PagcFence){fence});
+    const uint64_t t = pdirect_nvn2_ended(nvn2, (PdirectFence){fence});
     if (!t) return now;
     const uint64_t at = t * 10 + t / 1000 * 23, off = now - at;          // wraps as it likes
     if (now - since > 250000000u) least[1] = least[0], least[0] = off, since = now;
@@ -712,15 +712,15 @@ static void wrote_apply(void) {                                          // al h
     wrote = wrote_taken, wrote_cap = wrote_taken_cap, wrote_taken = list, wrote_taken_cap = cap;
     __atomic_store_n(&wrote_n, 0, __ATOMIC_RELEASE);
     plat_mutex_unlock(&wrote_lock);
-    for (uint32_t i = 0; i < n; i++) pagc_nvn2_guest_written(nvn2, wrote_taken[i].at, wrote_taken[i].end - wrote_taken[i].at);
+    for (uint32_t i = 0; i < n; i++) pdirect_nvn2_guest_written(nvn2, wrote_taken[i].at, wrote_taken[i].end - wrote_taken[i].at);
 }
 static uint64_t passes_at(void);
-static void pass_done(void *ctx, uint32_t submission, const PagcNvn2OpSetRt *rt, uint32_t draws);
+static void pass_done(void *ctx, uint32_t submission, const PdirectNvn2OpSetRt *rt, uint32_t draws);
 static void save_file(const char *kind, uint64_t at, int n, const void *head, size_t headed, const void *m, uint64_t bytes);
 static uint64_t save_at[512], save_bytes[512];
 static int save_n;
-static PagcNvn2Tex *walk_tex;                                            // by index
-static struct { uint64_t ubo[8][32][2], ssbo[8][32][2], tex[8][64]; const PagcNvn2Prog *prog; int small; } wk;                     // small: a target of a quarter of the screen, as four players have
+static PdirectNvn2Tex *walk_tex;                                         // by index
+static struct { uint64_t ubo[8][32][2], ssbo[8][32][2], tex[8][64]; const PdirectNvn2Prog *prog; int small; } wk;                  // small: a target of a quarter of the screen, as four players have
 static FILE *walk_out;
 static void walk_want(uint64_t at, uint64_t bytes) {
     if (!at) return;
@@ -746,7 +746,7 @@ static void walk_draw(const char *what) {
         for (int i = 0; i < 32; i++) if (wk.ssbo[s][i][0]) fprintf(walk_out, " S%d.%d=%llx+%llx", s, i, (unsigned long long)wk.ssbo[s][i][0], (unsigned long long)wk.ssbo[s][i][1]);
         for (int i = 0; i < 32; i++) if (wk.ubo[s][i][0]) fprintf(walk_out, " U%d.%d=%llx+%llx", s, i, (unsigned long long)wk.ubo[s][i][0], (unsigned long long)wk.ubo[s][i][1]);
         for (int i = 0; i < 64; i++) {
-            const PagcNvn2Tex *x = wk.tex[s][i] ? &walk_tex[wk.tex[s][i] & 0xfffff] : NULL;
+            const PdirectNvn2Tex *x = wk.tex[s][i] ? &walk_tex[wk.tex[s][i] & 0xfffff] : NULL;
             if (x) fprintf(walk_out, " T%d.%d=%llx/%x/%dx%dx%d", s, i, (unsigned long long)x->mem, x->d.format, x->d.width, x->d.height, x->d.depth), walk_want(x->mem, 0);
         }
         for (int i = 0; i < 32; i++) walk_want(wk.ssbo[s][i][0], wk.ssbo[s][i][1] < 1u << 20 ? wk.ssbo[s][i][1] : 1u << 20), walk_want(wk.ubo[s][i][0], wk.ubo[s][i][1]);
@@ -754,36 +754,36 @@ static void walk_draw(const char *what) {
     fprintf(walk_out, "\n"), fflush(walk_out);
 }
 static void walk_log(const void *log, int depth) {
-    for (const PagcNvn2OpHdr *h = log; h && h->op != PAGC_NVN2_OP_END && h->size >= 8;) {
+    for (const PdirectNvn2OpHdr *h = log; h && h->op != PDIRECT_NVN2_OP_END && h->size >= 8;) {
         const void *b = h + 1;
-        const PagcNvn2OpBindBuf *u = b;
-        const PagcNvn2OpBindHandles *x = b;
+        const PdirectNvn2OpBindBuf *u = b;
+        const PdirectNvn2OpBindHandles *x = b;
         uint64_t target;
         switch (h->op) {
-        case PAGC_NVN2_OP_JUMP: memcpy(&target, b, 8), h = (const PagcNvn2OpHdr *)(uintptr_t)target; continue;
-        case PAGC_NVN2_OP_CALL: memcpy(&target, b, 8); if (depth < 8) walk_log((const void *)(uintptr_t)target, depth + 1); break;
-        case PAGC_NVN2_OP_BIND_PROGRAM: wk.prog = ((const PagcNvn2OpBindProgram *)b)->prog; break;
-        case PAGC_NVN2_OP_BIND_UBO: if ((unsigned)u->stage < 8 && (unsigned)u->index < 32) wk.ubo[u->stage][u->index][0] = u->addr, wk.ubo[u->stage][u->index][1] = u->size; break;
-        case PAGC_NVN2_OP_BIND_SSBO: if ((unsigned)u->stage < 8 && (unsigned)u->index < 32) wk.ssbo[u->stage][u->index][0] = u->addr, wk.ssbo[u->stage][u->index][1] = u->size; break;
-        case PAGC_NVN2_OP_BIND_TEX: for (int i = 0; i < x->n && i < 32; i++) if ((unsigned)x->stage < 8 && (unsigned)(x->first + i) < 64) memcpy(&wk.tex[x->stage][x->first + i], (const uint8_t *)x->h + 8 * i, 8); break;
-        case PAGC_NVN2_OP_SET_RT: {
-            const PagcNvn2OpSetRt *q = b;
-            const PagcNvn2Tex *c = q->n > 0 ? q->color[0] : NULL;
+        case PDIRECT_NVN2_OP_JUMP: memcpy(&target, b, 8), h = (const PdirectNvn2OpHdr *)(uintptr_t)target; continue;
+        case PDIRECT_NVN2_OP_CALL: memcpy(&target, b, 8); if (depth < 8) walk_log((const void *)(uintptr_t)target, depth + 1); break;
+        case PDIRECT_NVN2_OP_BIND_PROGRAM: wk.prog = ((const PdirectNvn2OpBindProgram *)b)->prog; break;
+        case PDIRECT_NVN2_OP_BIND_UBO: if ((unsigned)u->stage < 8 && (unsigned)u->index < 32) wk.ubo[u->stage][u->index][0] = u->addr, wk.ubo[u->stage][u->index][1] = u->size; break;
+        case PDIRECT_NVN2_OP_BIND_SSBO: if ((unsigned)u->stage < 8 && (unsigned)u->index < 32) wk.ssbo[u->stage][u->index][0] = u->addr, wk.ssbo[u->stage][u->index][1] = u->size; break;
+        case PDIRECT_NVN2_OP_BIND_TEX: for (int i = 0; i < x->n && i < 32; i++) if ((unsigned)x->stage < 8 && (unsigned)(x->first + i) < 64) memcpy(&wk.tex[x->stage][x->first + i], (const uint8_t *)x->h + 8 * i, 8); break;
+        case PDIRECT_NVN2_OP_SET_RT: {
+            const PdirectNvn2OpSetRt *q = b;
+            const PdirectNvn2Tex *c = q->n > 0 ? q->color[0] : NULL;
             wk.small = frames >= 1000 && c && c->d.width == 1280 && c->d.height == 720 && c->d.format == 0x3f;
             break;
         }
-        case PAGC_NVN2_OP_DRAW: walk_draw("DRAW"); break;
-        case PAGC_NVN2_OP_DRAW_IDX: walk_draw("DRAW_IDX"); break;
-        case PAGC_NVN2_OP_DRAW_IDX_IND: walk_draw("DRAW_IDX_IND"); break;
+        case PDIRECT_NVN2_OP_DRAW: walk_draw("DRAW"); break;
+        case PDIRECT_NVN2_OP_DRAW_IDX: walk_draw("DRAW_IDX"); break;
+        case PDIRECT_NVN2_OP_DRAW_IDX_IND: walk_draw("DRAW_IDX_IND"); break;
         }
-        h = (const PagcNvn2OpHdr *)((const uint8_t *)h + ((h->size + 7u) & ~7u));
+        h = (const PdirectNvn2OpHdr *)((const uint8_t *)h + ((h->size + 7u) & ~7u));
     }
 }
 static int memory_low;                                                   // the game found no memory: bit 0 for the thread that looks after it, bit 1 for the worker
 void nvn_pin_sweep_point(void);                                          // nvn_api_cmd.c
 static void run_submit(Item *it) {
     const void *log[256];
-    PagcFence f = {0};
+    PdirectFence f = {0};
     int n = 0;
     const int held = it->held != NULL;
     if (it->held) {
@@ -802,18 +802,18 @@ static void run_submit(Item *it) {
     if (walk_tex) for (int i = 0; i < it->n; i++) walk_log(nvn_op_first(it->h[i]), 0);
     static int passing;
     const int pass = walk_frame && passes_at() && frames <= walk_frame + 1;
-    if (walk_tex && pass != passing) passing = pass, pagc_nvn2_set_passed(nvn2, pass ? pass_done : NULL);
+    if (walk_tex && pass != passing) passing = pass, pdirect_nvn2_set_passed(nvn2, pass ? pass_done : NULL);
     for (int i = 0; i < it->n; i++) {
         log[n++] = nvn_op_first(it->h[i]);
-        if (n == 256 || i + 1 == it->n) check(pagc_nvn2_submit(nvn2, log, (uint32_t)n, &f), "submit"), n = 0;
+        if (n == 256 || i + 1 == it->n) check(pdirect_nvn2_submit(nvn2, log, (uint32_t)n, &f), "submit"), n = 0;
     }
-    pagc_mem_poll(&dev);
+    pdirect_mem_poll(&dev);
     if (!f.value) f.value = dev.submitted;
     plat_mutex_unlock(&al);
     free(it->h);
     if (__atomic_load_n(&memory_low, __ATOMIC_ACQUIRE) & 2) {
         __atomic_fetch_and(&memory_low, ~2, __ATOMIC_ACQ_REL);
-        plat_mutex_lock(&al), pagc_nvn2_low_memory(nvn2), plat_mutex_unlock(&al);
+        plat_mutex_lock(&al), pdirect_nvn2_low_memory(nvn2), plat_mutex_unlock(&al);
     }
     nvn_pin_sweep_point();                                               // the front end's texture copies: nobody else lets go of old ones. The adapter keeps none
     plat_mutex_lock(&ql);
@@ -826,15 +826,15 @@ static void run_submit(Item *it) {
     plat_mutex_unlock(&ql);
 }
 // What held the worker up for longer than 12 ms, and what the adapter did meanwhile.
-static void slow_note(const Item *it, const PagcNvn2Stats *a, uint64_t kernel_was, uint64_t sent_was, uint64_t cpu, uint64_t ns) {
+static void slow_note(const Item *it, const PdirectNvn2Stats *a, uint64_t kernel_was, uint64_t sent_was, uint64_t cpu, uint64_t ns) {
     static int notes;
     static uint64_t from;                                                // MKW_AGC_SLOW: milliseconds from which a submission is worth a line
     if (!from) from = (uint64_t)(cfg_get("MKW_AGC_SLOW") ? atoi(cfg_get("MKW_AGC_SLOW")) : 12) * 1000000 + 1;
     if (ns < from || (it->kind == K_PRESENT && ns < 30000000) || notes >= 3000) return;
-    PagcNvn2Stats b;
-    PagcMemStats m;
+    PdirectNvn2Stats b;
+    PdirectMemStats m;
     static uint64_t maps, kw, kb, rw, rb;
-    pagc_nvn2_stats(nvn2, &b), pagc_mem_stats(&dev, PAGC_HEAP_COUNT_, &m), notes++;
+    pdirect_nvn2_stats(nvn2, &b), pdirect_mem_stats(&dev, PDIRECT_HEAP_COUNT_, &m), notes++;
     rt_log("agc: slow at frame %llu: %s %.1f ms, on the CPU %.1f, sending %.1f: record %.1f, resolve %.1f, waits %.1f; %llu draws, %llu shaders, %llu pipelines, %llu uploads (%llu KiB), %lld images, %lld pages, %llu kernel maps; guest %.1f, images %.1f, pages %.1f, keeping %.1f, kernel %.1f ms", (unsigned long long)frames,
            it->kind == K_SUBMIT ? "submission" : it->kind == K_PRESENT ? "present" : "registration", (double)ns / 1e6, (double)cpu / 1e6, (double)(dev.stats.submit_ns + dev.stats.flush_ns - sent_was) / 1e6, (double)(b.record_ns - a->record_ns) / 1e6, (double)(b.resolve_ns - a->resolve_ns) / 1e6,
            (double)(b.wait_ns - a->wait_ns) / 1e6, (unsigned long long)(b.draws - a->draws), (unsigned long long)(b.shaders - a->shaders), (unsigned long long)(b.pipelines - a->pipelines), (unsigned long long)(b.uploads - a->uploads),
@@ -854,22 +854,22 @@ static void slow_note(const Item *it, const PagcNvn2Stats *a, uint64_t kernel_wa
 // MKW_SHOTS_DIR as b<frame>.png. One burst at a time: one that begins while the last is being written is left out and logged.
 void rt_write_png(const char *path, const uint8_t *rgba, uint32_t w, uint32_t h);
 enum { BURST_MAX = 16 };
-static struct { PagcMem mem; uint64_t first, bytes; uint32_t count, taken; PagcFence last; int state; } burst;   // state: 0 free, 1 taking, 2 writing, 3 written
+static struct { PdirectMem mem; uint64_t first, bytes; uint32_t count, taken; PdirectFence last; int state; } burst; // state: 0 free, 1 taking, 2 writing, 3 written
 static void burst_write(void *arg) {
     (void)arg;
-    const PagcSurface *s = &dev.display_surface;
+    const PdirectSurface *s = &dev.display_surface;
     const uint32_t w = s->desc.width / 2, h = s->desc.height / 2;
     const char *dir = cfg_get("MKW_SHOTS_DIR") ? cfg_get("MKW_SHOTS_DIR") : ".";
     uint8_t *out = malloc(4ull * w * h);
     plat_file_mkdir_p(dir);
-    while ((int32_t)(pagc_fence_seen(&dev) - burst.last.value) < 0) plat_wait_ns(1000000);
+    while ((int32_t)(pdirect_fence_seen(&dev) - burst.last.value) < 0) plat_wait_ns(1000000);
     for (uint32_t i = 0; out && i < burst.taken; i++) {
         const uint8_t *px = burst.mem.cpu + i * burst.bytes;
         for (uint32_t y = 0; y < h; y++)
             for (uint32_t x = 0; x < w; x++) {
                 uint32_t sum[3] = {2, 2, 2};
                 for (uint32_t k = 0; k < 4; k++) {
-                    const uint8_t *q = px + pagc_surface_offset(s, 0, 0, 2 * x + (k & 1), 2 * y + (k >> 1), 0, 0);
+                    const uint8_t *q = px + pdirect_surface_offset(s, 0, 0, 2 * x + (k & 1), 2 * y + (k >> 1), 0, 0);
                     sum[0] += q[2], sum[1] += q[1], sum[2] += q[0];
                 }
                 uint8_t *o = out + 4ull * (y * w + x);
@@ -884,9 +884,9 @@ static void burst_write(void *arg) {
     __atomic_store_n(&burst.state, 3, __ATOMIC_RELEASE);
 }
 // MKW_AGC_DUMP=frame (diagnosis): of each small image in use after that frame, what it holds, layer by layer.
-static const PagcNvn2Tex *dump_tex[1024];
+static const PdirectNvn2Tex *dump_tex[1024];
 static int dump_n;
-static void dump_add(void *ctx, const PagcNvn2Tex *t, uint64_t bytes, uint32_t format, uint32_t idle, int released) {
+static void dump_add(void *ctx, const PdirectNvn2Tex *t, uint64_t bytes, uint32_t format, uint32_t idle, int released) {
     (void)ctx, (void)bytes, (void)format;
     if (!released && idle < 40 && t->d.width <= 256 && t->d.format < 0x50 && dump_n < 1024) dump_tex[dump_n++] = t;
 }
@@ -894,15 +894,15 @@ static void dump_images(uint64_t frame) {                                // the 
     static uint64_t at = UINT64_MAX;
     if (at == UINT64_MAX) at = cfg_get("MKW_AGC_DUMP") ? strtoull(cfg_get("MKW_AGC_DUMP"), NULL, 10) : 0;
     if (!at || frame != at) return;
-    dump_n = 0, pagc_nvn2_list_images(nvn2, dump_add, NULL);
+    dump_n = 0, pdirect_nvn2_list_images(nvn2, dump_add, NULL);
     for (int i = 0; i < dump_n; i++) {
-        const PagcNvn2Tex *t = dump_tex[i];
+        const PdirectNvn2Tex *t = dump_tex[i];
         for (uint32_t layer = 0; layer < 8; layer++) {
             uint32_t format, w, h;
-            const uint64_t bytes = pagc_nvn2_read_image(nvn2, t, 0, layer, NULL, 0, &format, &w, &h);
+            const uint64_t bytes = pdirect_nvn2_read_image(nvn2, t, 0, layer, NULL, 0, &format, &w, &h);
             uint8_t *m = bytes ? malloc(bytes) : NULL;
             if (!m) break;
-            if (!pagc_nvn2_read_image(nvn2, t, 0, layer, m, bytes, &format, &w, &h)) { free(m); break; }
+            if (!pdirect_nvn2_read_image(nvn2, t, 0, layer, m, bytes, &format, &w, &h)) { free(m); break; }
             uint64_t set = 0, nan = 0;
             for (uint64_t k = 0; k < bytes; k++) set += m[k] != 0;
             for (uint64_t k = 0; k + 1 < bytes; k += 2) nan += (m[k + 1] & 0x7c) == 0x7c;
@@ -920,21 +920,21 @@ static uint64_t passes_at(void) {
     if (at == UINT64_MAX) at = cfg_get("MKW_AGC_PASSES") ? strtoull(cfg_get("MKW_AGC_PASSES"), NULL, 10) : 0;
     return at == 1 && walk_frame ? walk_frame : at;                      // 1: the frame MKW_AGC_WALK finds
 }
-static void pass_done(void *ctx, uint32_t submission, const PagcNvn2OpSetRt *rt, uint32_t draws) {
+static void pass_done(void *ctx, uint32_t submission, const PdirectNvn2OpSetRt *rt, uint32_t draws) {
     static uint32_t n;
     (void)ctx;
     if (passes_at() < 2 || frames < passes_at() || frames > passes_at() + (walk_frame != 0)) return;
     for (int i = 0; i < 9; i++) {
-        const PagcNvn2Tex *t = i < 8 ? rt->color[i] : rt->depth;
+        const PdirectNvn2Tex *t = i < 8 ? rt->color[i] : rt->depth;
         if (!t) continue;
         const int has = i < 8 ? rt->has_cview[i] : rt->has_dview;
-        const PagcNvn2View *v = i < 8 ? &rt->cview[i] : &rt->dview;
+        const PdirectNvn2View *v = i < 8 ? &rt->cview[i] : &rt->dview;
         const uint32_t level = has && v->set_levels ? (uint32_t)v->base_level : 0, layer = has && v->set_layers ? (uint32_t)v->min_layer : 0;
         uint32_t head[4] = {0};
-        const uint64_t bytes = pagc_nvn2_read_image(nvn2, t, level, layer, NULL, 0, &head[0], &head[1], &head[2]);
+        const uint64_t bytes = pdirect_nvn2_read_image(nvn2, t, level, layer, NULL, 0, &head[0], &head[1], &head[2]);
         rt_log("pass %u target %d: %ux%u format %u level %u layer %u memory %#llx, submission %u, %u draws", n, i, bytes ? head[1] : 0, bytes ? head[2] : 0, bytes ? head[0] : 0, level, layer, (unsigned long long)t->mem, submission, draws);
         void *m = bytes && head[1] <= 2560 && (head[1] >= 320 || !i) ? malloc(bytes) : NULL;
-        if (m && pagc_nvn2_read_image(nvn2, t, level, layer, m, bytes, &head[0], &head[1], &head[2])) {
+        if (m && pdirect_nvn2_read_image(nvn2, t, level, layer, m, bytes, &head[0], &head[1], &head[2])) {
             char name[64];
             snprintf(name, sizeof name, "/data/pagc/live/q%03ut%d.raw", n, i);
             FILE *o = fopen(name, "wb");
@@ -957,7 +957,7 @@ static void save_file(const char *kind, uint64_t at, int n, const void *head, si
 }
 static uint64_t save_at[512], save_bytes[512];
 static int save_n;
-static void save_add(void *ctx, const PagcNvn2Tex *t, uint64_t bytes, uint32_t format, uint32_t idle, int released) {
+static void save_add(void *ctx, const PdirectNvn2Tex *t, uint64_t bytes, uint32_t format, uint32_t idle, int released) {
     (void)ctx, (void)bytes, (void)format, (void)idle, (void)released;
     for (int i = 0; i < save_n; i++) if (t->mem == save_at[i] && dump_n < 1024) dump_tex[dump_n++] = t;
 }
@@ -966,52 +966,52 @@ static void save_inputs(uint64_t frame) {                                // the 
     if (at == UINT64_MAX) { e = cfg_get("MKW_AGC_SAVE"); at = e ? strtoull(e, (char **)&e, 10) : 0; }
     const int walked = walk_frame && frame == walk_frame + 1;            // frames counts up before this is asked
     if (!walked && (!at || frame != at)) return;
-    check(pagc_nvn2_finish(nvn2), "finish");
+    check(pdirect_nvn2_finish(nvn2), "finish");
     while (!walked && *e == ',' && save_n < 512) {
         const uint64_t a = strtoull(e + 1, (char **)&e, 16), n = *e == '+' ? strtoull(e + 1, (char **)&e, 16) : 0;
         save_at[save_n] = a, save_bytes[save_n++] = n;
     }
     for (int i = 0; i < save_n; i++)
         if (save_bytes[i] && !nvn_gpu_only(save_at[i])) save_file("m", save_at[i], 0, NULL, 0, (const void *)(uintptr_t)save_at[i], save_bytes[i]);
-    dump_n = 0, pagc_nvn2_list_images(nvn2, save_add, NULL);
+    dump_n = 0, pdirect_nvn2_list_images(nvn2, save_add, NULL);
     for (int i = 0; i < dump_n; i++) {
-        const PagcNvn2Tex *t = dump_tex[i];
+        const PdirectNvn2Tex *t = dump_tex[i];
         uint32_t head[4] = {0};
-        const uint64_t bytes = pagc_nvn2_read_image(nvn2, t, 0, 0, NULL, 0, &head[0], &head[1], &head[2]);
+        const uint64_t bytes = pdirect_nvn2_read_image(nvn2, t, 0, 0, NULL, 0, &head[0], &head[1], &head[2]);
         void *m = bytes && bytes <= 64u << 20 ? malloc(bytes) : NULL;
         rt_log("save: %#llx game's format %x %dx%dx%d: held as %u, %ux%u, %llu bytes", (unsigned long long)t->mem, t->d.format, t->d.width, t->d.height, t->d.depth, head[0], head[1], head[2], (unsigned long long)bytes);
-        if (m && pagc_nvn2_read_image(nvn2, t, 0, 0, m, bytes, &head[0], &head[1], &head[2])) save_file("i", t->mem, i, head, sizeof head, m, bytes);
+        if (m && pdirect_nvn2_read_image(nvn2, t, 0, 0, m, bytes, &head[0], &head[1], &head[2])) save_file("i", t->mem, i, head, sizeof head, m, bytes);
         free(m);
     }
 }
 // The sheet of button icons is redrawn for the controller in use (ui/glyphs), as the Vulkan back end does when it uploads it. Here that is done
 // after the fact, in the image: a sheet is looked at once it has been used, and again when the icons change.
-typedef struct { PagcNvn2Tex t; uint64_t next; int tries; } Sheet;
+typedef struct { PdirectNvn2Tex t; uint64_t next; int tries; } Sheet;
 static Sheet sheets[16];
 static int sheets_n;
 static uint8_t *sheet_was;                                               // the sheet as the game has it
-static PagcNvn2Tex sheet_tex;
+static PdirectNvn2Tex sheet_tex;
 static uint32_t sheet_gen;
 enum { SHEET_W = 1024, SHEET_BYTES = SHEET_W * SHEET_W * 4 };
-static void sheet_seen(const PagcNvn2Tex *t) {                           // a texture is registered
+static void sheet_seen(const PdirectNvn2Tex *t) {                        // a texture is registered
     if (t->d.width != SHEET_W || t->d.height != SHEET_W || (t->d.format != 0x25 && t->d.format != 0x38) || t->d.depth > 1 || nvn_gpu_only(t->mem)) return;
     for (int i = 0; i < sheets_n; i++) if (sheets[i].t.mem == t->mem) { sheets[i] = (Sheet){.t = *t}; return; }
     if (sheets_n < 16) sheets[sheets_n++] = (Sheet){.t = *t};
 }
 static void sheet_draw(uint8_t *m) {
-    const PagcNvn2CopyRegion all = {.width = SHEET_W, .height = SHEET_W, .depth = 1};
+    const PdirectNvn2CopyRegion all = {.width = SHEET_W, .height = SHEET_W, .depth = 1};
     sheet_gen = glyphs_generation();
     if (glyphs_apply(sheet_tex.mem, sheet_tex.d.format, SHEET_W, SHEET_W, m, SHEET_W * 4))
-        check(pagc_nvn2_write_texels(nvn2, &sheet_tex, NULL, &all, m, SHEET_W * 4, SHEET_BYTES), "button icons");
+        check(pdirect_nvn2_write_texels(nvn2, &sheet_tex, NULL, &all, m, SHEET_W * 4, SHEET_BYTES), "button icons");
 }
 static void sheet_look(uint64_t frame) {                                 // the worker after a present, al held
     for (int i = 0; i < sheets_n; i++) {
         Sheet *s = &sheets[i];
         uint32_t format, w, h;
-        if (frame < s->next || pagc_nvn2_read_image(nvn2, &s->t, 0, 0, NULL, 0, &format, &w, &h) != SHEET_BYTES) continue;
+        if (frame < s->next || pdirect_nvn2_read_image(nvn2, &s->t, 0, 0, NULL, 0, &format, &w, &h) != SHEET_BYTES) continue;
         uint8_t *m = malloc(SHEET_BYTES), *was = malloc(SHEET_BYTES);
         int found = 0;
-        if (m && was && pagc_nvn2_read_image(nvn2, &s->t, 0, 0, m, SHEET_BYTES, &format, &w, &h)) {
+        if (m && was && pdirect_nvn2_read_image(nvn2, &s->t, 0, 0, m, SHEET_BYTES, &format, &w, &h)) {
             memcpy(was, m, SHEET_BYTES);
             if (glyphs_apply(s->t.mem, s->t.d.format, SHEET_W, SHEET_W, m, SHEET_W * 4)) {
                 found = 1, sheet_tex = s->t, free(sheet_was), sheet_was = was, was = NULL;
@@ -1047,19 +1047,19 @@ static void burst_frame(uint64_t frame) {                                // the 
         if (at[i] == frame) {
             if (burst.state) { rt_log("agc: the burst at frame %llu is left out: the last one is still being written", (unsigned long long)frame); continue; }
             burst.bytes = (dev.display_surface.bytes + 0xffff) & ~0xffffull;
-            if (!burst.mem.size && pagc_mem_alloc(&dev, PAGC_HEAP_MAIN, burst.bytes * BURST_MAX, 65536, &burst.mem)) { rt_log("agc: no memory for a burst"), n = 0; return; }
+            if (!burst.mem.size && pdirect_mem_alloc(&dev, PDIRECT_HEAP_MAIN, burst.bytes * BURST_MAX, 65536, &burst.mem)) { rt_log("agc: no memory for a burst"), n = 0; return; }
             burst.first = frame, burst.count = (uint32_t)many[i], burst.taken = 0, burst.state = 1;
         }
     if (burst.state != 1) return;
-    const PagcMem *shown = &dev.display[(dev.flips - 1) % PAGC_DISPLAY_BUFFERS];
-    PagcFrame f;
-    check(pagc_frame_begin(&dev, &(PagcChunkPlan){.dwords = 4096, .table_bytes = 4096, .starts_part = 1, .labels = 16}, 1, &f), "a burst");
-    pagc_barrier(&f.chunk[0], PAGC_ACCESS_ALL_, PAGC_ACCESS_ALL_);
+    const PdirectMem *shown = &dev.display[(dev.flips - 1) % PDIRECT_DISPLAY_BUFFERS];
+    PdirectFrame f;
+    check(pdirect_frame_begin(&dev, &(PdirectChunkPlan){.dwords = 4096, .table_bytes = 4096, .starts_part = 1, .labels = 16}, 1, &f), "a burst");
+    pdirect_barrier(&f.chunk[0], PDIRECT_ACCESS_ALL_, PDIRECT_ACCESS_ALL_);
     for (uint64_t o = 0; o < dev.display_surface.bytes; o += 16u << 20) {
         const uint64_t left = dev.display_surface.bytes - o;
-        pagc_copy(&f.chunk[0], burst.mem.gpu + burst.taken * burst.bytes + o, shown->gpu + o, (uint32_t)(left < 16u << 20 ? left : 16u << 20));
+        pdirect_copy(&f.chunk[0], burst.mem.gpu + burst.taken * burst.bytes + o, shown->gpu + o, (uint32_t)(left < 16u << 20 ? left : 16u << 20));
     }
-    check(pagc_submit(&f, 0, 0, &burst.last), "a burst");
+    check(pdirect_submit(&f, 0, 0, &burst.last), "a burst");
     if (++burst.taken < burst.count) return;
     burst.state = 2;
     if (!plat_thread_spawn(burst_write, NULL, "agc burst", 0)) burst.state = 0;
@@ -1089,8 +1089,8 @@ static void worker(void *arg) {
         plat_mutex_unlock(&ql);
         hang_mark(it.kind == K_SUBMIT ? "agc: a submission" : it.kind == K_PRESENT ? "agc: a present" : "agc: a registration");
         const uint64_t began = kern_now_ns();
-        PagcNvn2Stats before;
-        pagc_nvn2_stats(nvn2, &before);
+        PdirectNvn2Stats before;
+        pdirect_nvn2_stats(nvn2, &before);
         const uint64_t kernel_was = dev.stats.kernel_ns, sent_was = dev.stats.submit_ns + dev.stats.flush_ns, cpu_was = plat_self_cpu_ns();
         if (it.kind == K_PRESENT && it.at) {                            // the front end spaces the frames: not before its time (MKW_AGC_PACE=0: at once)
             static int pace = -1;
@@ -1119,21 +1119,21 @@ static void worker(void *arg) {
         else {
             plat_mutex_lock(&al);
             if (it.kind == K_TEXREG) {
-                check(pagc_nvn2_texture_register(nvn2, (uint32_t)it.id, (const PagcNvn2Tex *)it.tex, it.has_view ? (const PagcNvn2View *)&it.view : NULL), "a texture"), walk_tex ? (void)(walk_tex[it.id & 0xfffff] = *(const PagcNvn2Tex *)it.tex) : (void)0, sheet_seen((const PagcNvn2Tex *)it.tex), free(it.tex);
-            } else if (it.kind == K_SAMPREG) check(pagc_nvn2_sampler_register(nvn2, (uint32_t)it.id, (const PagcNvn2SampPar *)&it.samp), "a sampler");
+                check(pdirect_nvn2_texture_register(nvn2, (uint32_t)it.id, (const PdirectNvn2Tex *)it.tex, it.has_view ? (const PdirectNvn2View *)&it.view : NULL), "a texture"), walk_tex ? (void)(walk_tex[it.id & 0xfffff] = *(const PdirectNvn2Tex *)it.tex) : (void)0, sheet_seen((const PdirectNvn2Tex *)it.tex), free(it.tex);
+            } else if (it.kind == K_SAMPREG) check(pdirect_nvn2_sampler_register(nvn2, (uint32_t)it.id, (const PdirectNvn2SampPar *)&it.samp), "a sampler");
             else if (it.kind == K_MAP) map_virtual(it.map, it.n), free(it.map);
-            else if (it.kind == K_RELEASE) pagc_nvn2_texture_release(nvn2, (const PagcNvn2Tex *)it.tex), free(it.tex);
+            else if (it.kind == K_RELEASE) pdirect_nvn2_texture_release(nvn2, (const PdirectNvn2Tex *)it.tex), free(it.tex);
             else {
-                const PagcNvn2Tex *shown = (const PagcNvn2Tex *)it.tex;
+                const PdirectNvn2Tex *shown = (const PdirectNvn2Tex *)it.tex;
                 const int *c = it.crop, w = (int)shown->d.width, h = (int)shown->d.height;     // the part of it on the screen, or all of it
                 const int part = it.has_crop && c[2] > 0 && c[3] > 0 && c[0] >= 0 && c[1] >= 0 && c[0] + c[2] <= w && c[1] + c[3] <= h;
                 const uint32_t r[4] = {part ? (uint32_t)c[0] : 0, part ? (uint32_t)c[1] : 0, (uint32_t)(part ? c[2] : w), (uint32_t)(part ? c[3] : h)};
-                check(pagc_nvn2_present_part(nvn2, shown, r), "present");
+                check(pdirect_nvn2_present_part(nvn2, shown, r), "present");
                 frames++, burst_frame(frames), sheet_look(frames), dump_images(frames), save_inputs(frames);
                 const uint64_t frame = __atomic_add_fetch(&gfx_counters.frames, 1, __ATOMIC_RELAXED);
                 hang_frame(frame);
                 gate_present(frame);
-                { PagcNvn2Stats now_st; pagc_nvn2_stats(nvn2, &now_st); trace_row(frame, &now_st, submit_cpu_ns, worked_ns, it.put_at); }
+                { PdirectNvn2Stats now_st; pdirect_nvn2_stats(nvn2, &now_st); trace_row(frame, &now_st, submit_cpu_ns, worked_ns, it.put_at); }
                 pace_row(frame, &it);
                 spans_frame(frame);
                 frame_log();
@@ -1177,14 +1177,14 @@ static uint64_t put(Item *it) {
 // fault: memtrace.py. What is unmapped is written at once: the process may not live much longer.
 enum { MEM_EVENTS = 1 << 21 };
 static FILE *mem_out;
-static void mem_event(void *ctx, const PagcMemEvent *e) {
+static void mem_event(void *ctx, const PdirectMemEvent *e) {
     static uint64_t number;
     const uint64_t row[5] = {++number, e->gpu, e->size, (uint64_t)(uintptr_t)e->caller, (uint64_t)e->what << 32 | e->fence};
     (void)ctx;
     if (number == 1) fwrite((const uint64_t[5]){0, 0, 0, (uint64_t)(uintptr_t)mem_event, 0}, 40, 1, mem_out);    // where the program lies
     if (number % MEM_EVENTS == 0) fseek(mem_out, 0, SEEK_SET);
     fwrite(row, sizeof row, 1, mem_out);
-    if (e->what == PAGC_MEM_UNMAPPED) fflush(mem_out);
+    if (e->what == PDIRECT_MEM_UNMAPPED) fflush(mem_out);
 }
 // What the Vulkan back end's memory governor does for the game and for malloc, on a thread of its own here. Without it malloc asks for whole
 // 16 MiB areas only (a Knockout Tour of 20 minutes ended with the largest free one at 12 MiB), nobody lists the small free areas
@@ -1209,7 +1209,7 @@ static void heap_thread(void *arg) {
         behind = __atomic_load_n(&memory_low, __ATOMIC_ACQUIRE) & 2 ? behind + 1 : 0;
         if (behind > 1 && nvn2 && plat_mutex_trylock(&al)) {             // it has nothing to do, or waits for memory itself, as may whoever gives it work
             __atomic_fetch_and(&memory_low, ~2, __ATOMIC_ACQ_REL);
-            pagc_nvn2_low_memory(nvn2), behind = 0;
+            pdirect_nvn2_low_memory(nvn2), behind = 0;
             plat_mutex_unlock(&al);
         }
         uint64_t oom[3];
@@ -1228,16 +1228,16 @@ static void start(void) {
         if (cfg_get("MKW_AGC_WALK")) walk_tex = calloc(1u << 20, sizeof *walk_tex);
         const int off = cfg_get("MKW_AGC_OFF") ? atoi(cfg_get("MKW_AGC_OFF")) : 0;   // diagnosis: 1 BC1, 2 uploads by the GPU, 4 dropping sparse pages, 8 copies of uniform buffers, 16: flush commands from the CPU cache, 32: the game waits until its submission is recorded
         catch_up = (off >> 5 & 1) + 2 * (off >> 7 & 1), front_waits = !(off & 64), count_queued = !(off & 512);                   // 64: the worker waits for the screen
-        const PagcConfig c = {.flags = (off & 16 ? 0 : PAGC_NO_CPU_FLUSH) | (off & 256 ? PAGC_SUSPEND_INLINE : 0), .frames = 12, .frame_dwords = 1u << 20, .frame_table_bytes = 32u << 20, .ring_dwords = 4u << 20, .ring_table_bytes = 80u << 20, .low_bytes = 256u << 20, .slab_bytes = 8u << 20, .own_bytes = 256u << 10, .keep_own_bytes = (uint64_t)(cfg_get("MKW_AGC_KEPT") ? atoi(cfg_get("MKW_AGC_KEPT")) : 64) << 20,
-                              .sparse_bytes = 128ull << 30, .scratch_wave_bytes = 16u << 10, .scratch_waves = 512,
-                              .mem_event = cfg_get("MKW_AGC_MEMTRACE") && (mem_out = fopen(cfg_get("MKW_AGC_MEMTRACE"), "wb")) ? mem_event : NULL};
-        PagcResult r = pagc_open(&dev, &c);
-        if (r) rt_fatal("agc: opening the GPU: %s (%s)", pagc_result_name(r), dev.error);
-        const PagcNvn2Host host = {.shader = shader, .log = line, .parallel = parallel, .guest_needed = guest_needed, .guest_watch = watch_add, .time_report = time_report, .passed = passes_at() > 1 ? pass_done : NULL, .timed = spans_every() ? spans_timed : NULL};
-        const PagcNvn2Config n = {.textures = 262144, .samplers = 4096, .parts = 16, .depth_minus_w = (uint8_t)(nvn_depth_minus_w() != 0), .keep_l2 = 1, .cull = cfg_get("MKW_AGC_CULL") && atoi(cfg_get("MKW_AGC_CULL")), .no_htile = passes_at() > 1, .time_spans = spans_every() > 0, .rbplus = 1, .write_back = 1, .gpu_upload = !(off & 2), .astc_bc1 = !(off & 1), .idle_images = cfg_get("MKW_AGC_KEEP") ? (uint32_t)atoi(cfg_get("MKW_AGC_KEEP")) : 0, .drop_pages = !(off & 4), .copy_uniforms = !(off & 8)};
-        if ((r = pagc_nvn2_open(&dev, &n, &host, &nvn2))) rt_fatal("agc: opening the adapter: %s (%s)", pagc_result_name(r), dev.error);
+        const PdirectConfig c = {.flags = (off & 16 ? 0 : PDIRECT_NO_CPU_FLUSH) | (off & 256 ? PDIRECT_SUSPEND_INLINE : 0), .frames = 12, .frame_dwords = 1u << 20, .frame_table_bytes = 32u << 20, .ring_dwords = 4u << 20, .ring_table_bytes = 80u << 20, .low_bytes = 256u << 20, .slab_bytes = 8u << 20, .own_bytes = 256u << 10, .keep_own_bytes = (uint64_t)(cfg_get("MKW_AGC_KEPT") ? atoi(cfg_get("MKW_AGC_KEPT")) : 64) << 20,
+                                 .sparse_bytes = 128ull << 30, .scratch_wave_bytes = 16u << 10, .scratch_waves = 512,
+                                 .mem_event = cfg_get("MKW_AGC_MEMTRACE") && (mem_out = fopen(cfg_get("MKW_AGC_MEMTRACE"), "wb")) ? mem_event : NULL};
+        PdirectResult r = pdirect_open(&dev, &c);
+        if (r) rt_fatal("agc: opening the GPU: %s (%s)", pdirect_result_name(r), dev.error);
+        const PdirectNvn2Host host = {.shader = shader, .log = line, .parallel = parallel, .guest_needed = guest_needed, .guest_watch = watch_add, .time_report = time_report, .passed = passes_at() > 1 ? pass_done : NULL, .timed = spans_every() ? spans_timed : NULL};
+        const PdirectNvn2Config n = {.textures = 262144, .samplers = 4096, .parts = 16, .depth_minus_w = (uint8_t)(nvn_depth_minus_w() != 0), .keep_l2 = 1, .cull = cfg_get("MKW_AGC_CULL") && atoi(cfg_get("MKW_AGC_CULL")), .no_htile = passes_at() > 1, .time_spans = spans_every() > 0, .rbplus = 1, .write_back = 1, .gpu_upload = !(off & 2), .astc_bc1 = !(off & 1), .idle_images = cfg_get("MKW_AGC_KEEP") ? (uint32_t)atoi(cfg_get("MKW_AGC_KEEP")) : 0, .drop_pages = !(off & 4), .copy_uniforms = !(off & 8)};
+        if ((r = pdirect_nvn2_open(&dev, &n, &host, &nvn2))) rt_fatal("agc: opening the adapter: %s (%s)", pdirect_result_name(r), dev.error);
         opened_minus_w = n.depth_minus_w;
-        if ((r = pagc_display_open(&dev, 3840, 2160))) rt_fatal("agc: opening the display: %s (%s)", pagc_result_name(r), dev.error);
+        if ((r = pdirect_display_open(&dev, 3840, 2160))) rt_fatal("agc: opening the display: %s (%s)", pdirect_result_name(r), dev.error);
         if (!plat_thread_spawn(worker, NULL, "agc worker", 0)) rt_fatal("agc: cannot start the worker");
         if (!plat_thread_spawn(heap_thread, NULL, "agc heap", 0)) rt_log("agc: no thread for the title heap");
         rt_log("agc: started, depth %s", n.depth_minus_w ? "-w to w" : "0 to w");
@@ -1287,7 +1287,7 @@ static uint64_t agc_fence_done(void) {
     Moves m;
     m.n = 0;
     plat_mutex_lock(&ql);
-    const uint32_t seen = started ? pagc_fence_seen(&dev) : 0;
+    const uint32_t seen = started ? pdirect_fence_seen(&dev) : 0;
     while (done < issued && (int32_t)(seen - fence_of[(done + 1) % FENCES]) >= 0) reports_ended(done + 1, fence_of[(done + 1) % FENCES], &m), done++;
     const uint64_t d = done;
     plat_mutex_unlock(&ql);
@@ -1344,7 +1344,7 @@ static void agc_present(const tex_t *t, const int crop[4], uint64_t at_ns) {
     const uint64_t tr1 = kern_now_ns();
     // It waits for the screen, too, and not the worker: what the game submits next would stay behind this present for up to a frame,
     // and by then the game has written its buffers again.
-    for (const uint64_t end = kern_now_ns() + 100000000u; front_waits && started && !pagc_display_ready(&dev, count_queued ? (uint32_t)(presents_queued - presents_done) : 0) && kern_now_ns() < end;) {
+    for (const uint64_t end = kern_now_ns() + 100000000u; front_waits && started && !pdirect_display_ready(&dev, count_queued ? (uint32_t)(presents_queued - presents_done) : 0) && kern_now_ns() < end;) {
         plat_mutex_unlock(&ql);
         plat_wait_ns(100000);
         plat_mutex_lock(&ql);
@@ -1362,7 +1362,7 @@ static void agc_finish(void) {
     if (!started) return;
     drain();
     plat_mutex_lock(&al);
-    check(pagc_nvn2_finish(nvn2), "finish");
+    check(pdirect_nvn2_finish(nvn2), "finish");
     plat_mutex_unlock(&al);
     agc_fence_done();
 }
@@ -1373,10 +1373,10 @@ static void agc_read_texels(const tex_t *t, const view_t *v, const NVNcopyRegion
     drain();
     plat_mutex_lock(&al);
     wrote_apply();
-    const uint64_t bytes = pagc_nvn2_read_image(nvn2, (const PagcNvn2Tex *)t, level, layer, NULL, 0, &format, &w, &h);
+    const uint64_t bytes = pdirect_nvn2_read_image(nvn2, (const PdirectNvn2Tex *)t, level, layer, NULL, 0, &format, &w, &h);
     uint8_t *m = bytes && w && h ? malloc(bytes) : NULL;
     const int rows = r->height > 0 ? r->height : 1;
-    if (m && pagc_nvn2_read_image(nvn2, (const PagcNvn2Tex *)t, level, layer, m, bytes, &format, &w, &h) && w == (uint32_t)(t->d.width >> level ? t->d.width >> level : 1)) {
+    if (m && pdirect_nvn2_read_image(nvn2, (const PdirectNvn2Tex *)t, level, layer, m, bytes, &format, &w, &h) && w == (uint32_t)(t->d.width >> level ? t->d.width >> level : 1)) {
         const uint64_t el = bytes / ((uint64_t)w * h);
         for (int y = 0; y < rows && (uint32_t)(y + r->yoffset) < h; y++)
             memcpy(dst + (uint64_t)y * row, m + ((uint64_t)(y + r->yoffset) * w + (uint64_t)r->xoffset) * el, el * (uint64_t)r->width < row ? el * (uint64_t)r->width : row);
@@ -1390,7 +1390,7 @@ static void agc_write_texels(const tex_t *t, const view_t *v, const NVNcopyRegio
     drain();
     plat_mutex_lock(&al);
     wrote_apply();
-    check(pagc_nvn2_write_texels(nvn2, (const PagcNvn2Tex *)t, (const PagcNvn2View *)v, (const PagcNvn2CopyRegion *)r, src, row, img), "WriteTexels");
+    check(pdirect_nvn2_write_texels(nvn2, (const PdirectNvn2Tex *)t, (const PdirectNvn2View *)v, (const PdirectNvn2CopyRegion *)r, src, row, img), "WriteTexels");
     plat_mutex_unlock(&al);
 }
 static void agc_guest_written(uint64_t addr, uint64_t size) {

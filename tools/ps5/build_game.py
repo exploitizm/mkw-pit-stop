@@ -379,8 +379,8 @@ def main() -> int:
     parser.add_argument("--stack", type=Path, required=True, help="pinned PS5 build checkouts")
     parser.add_argument("--include", type=Path, action="append", default=[], help="additional portable dependency headers")
     parser.add_argument("--library", type=Path, action="append", default=[], help="native static dependency archive")
-    parser.add_argument("--pagc", type=Path, metavar="DIR",
-                        help="a ps5_agc checkout, for MKW_GPU=agc (runtime/gfx/agc); its library for the PS5 goes to --library")
+    parser.add_argument("--pdirect", type=Path, metavar="DIR",
+                        help="a ProsperoDirect checkout, for MKW_GPU=agc (runtime/gfx/agc); its library for the PS5 goes to --library")
     parser.add_argument("--jobs", type=int, default=min(8, os.cpu_count() or 1))
     parser.add_argument("--inventory", action="store_true", help="compile and report unresolved imports without packaging")
     parser.add_argument("--generated", type=Path, help="completed ps5-high144 lift")
@@ -432,10 +432,10 @@ def main() -> int:
     if spirv is not None and not spirv.is_dir():
         parser.error(f"--spirv: {spirv} is not a folder")
     includes = [path.resolve() for path in args.include]
-    if args.pagc:
-        if not (args.pagc / "include/pagc/nvn2.h").is_file():
-            parser.error(f"--pagc: no include/pagc/nvn2.h in {args.pagc}")
-        includes.append(args.pagc.resolve() / "include")
+    if args.pdirect:
+        if not (args.pdirect / "include/pdirect/nvn2.h").is_file():
+            parser.error(f"--pdirect: no include/pdirect/nvn2.h in {args.pdirect}")
+        includes.append(args.pdirect.resolve() / "include")
     libraries = [path.resolve() for path in args.library]
     stack = args.stack.resolve()
     template, vulkan, mesa, sdk_fork = (stack / name for name in
@@ -465,7 +465,7 @@ def main() -> int:
                                             args.gen_opt, args.gen_frame_pointers,
                                             [path.resolve() for path in args.ext],
                                             [path.resolve() for path in args.plugin],
-                                            args.pgo_gen_runtime, rt_use, args.lto == "thin", args.pagc is not None)
+                                            args.pgo_gen_runtime, rt_use, args.lto == "thin", args.pdirect is not None)
     out = WORK / ("game-objects" if generated else "inventory-objects")
     lto_args = None
     if args.lto == "thin":   # the code generation of both relocatable links: emulated TLS as prospero-lld's link

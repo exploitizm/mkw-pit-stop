@@ -1,5 +1,5 @@
 // Clean-room FIPS 180-4 SHA-256 and NVN2 shader program key calculation.
-#ifdef MKW_AGC   // tools/ps5/build_game.py --pagc
+#ifdef MKW_AGC   // tools/ps5/build_game.py --pdirect
 #include "sha256.h"
 
 #include <stdlib.h>
@@ -79,7 +79,7 @@ static int has_ni(void) {
 static void compress_ni(uint32_t h[8], const uint8_t *p, size_t blocks) { (void)h, (void)p, (void)blocks; }
 static int has_ni(void) { return 0; }
 #endif
-int pagc_sha256_plain;                                                   // 1: without them (tests)
+int pdirect_sha256_plain;                                                // 1: without them (tests)
 
 typedef struct {
     uint32_t h[8];
@@ -98,7 +98,7 @@ static void sha_init(Sha256Ctx *s) {
 static void sha_update(Sha256Ctx *s, const void *data, size_t len) {
     const uint8_t *p = (const uint8_t *)data;
     s->total += len;
-    if (!s->used && len >= 64 && !pagc_sha256_plain && has_ni()) {
+    if (!s->used && len >= 64 && !pdirect_sha256_plain && has_ni()) {
         const size_t blocks = len / 64;
         compress_ni(s->h, p, blocks), p += blocks * 64, len -= blocks * 64;
     }
@@ -110,7 +110,7 @@ static void sha_update(Sha256Ctx *s, const void *data, size_t len) {
         p += take;
         len -= take;
         if (s->used == 64u) {
-            if (!pagc_sha256_plain && has_ni()) compress_ni(s->h, s->buf, 1);
+            if (!pdirect_sha256_plain && has_ni()) compress_ni(s->h, s->buf, 1);
             else compress(s->h, s->buf);
             s->used = 0;
         }
@@ -135,14 +135,14 @@ static void sha_final(Sha256Ctx *s, uint8_t out[32]) {
     }
 }
 
-void pagc_sha256(const void *data, size_t len, uint8_t out[32]) {
+void pdirect_sha256(const void *data, size_t len, uint8_t out[32]) {
     Sha256Ctx s;
     sha_init(&s);
     sha_update(&s, data, len);
     sha_final(&s, out);
 }
 
-void pagc_sha256_hex(const uint8_t digest[32], char hex[65]) {
+void pdirect_sha256_hex(const uint8_t digest[32], char hex[65]) {
     static const char H[] = "0123456789abcdef";
     for (int i = 0; i < 32; i++) {
         hex[2 * i]     = H[digest[i] >> 4];
