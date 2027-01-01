@@ -70,7 +70,7 @@ typedef struct {
     uint64_t texheap_pool_lr, texheap_vt, texheap_base_vt; // pool creator return and compacting heap classes
     uint64_t heap_roots, expheap_vt; // read-only heap census; 0 for an unverified layout
     // The road score (road_score.c, set roadscore, MKW_ROAD_SCORE; 0: not in the version's table): the function, and the
-    // GOT slot of the scene pointer, whose object holds the list of roads at +0x80 (its getter main+0x9f3c00, x0 = 0)
+    // GOT slot of the scene pointer, whose object holds the list of roads at +0x80 (1.9.0: its getter main+0x9f3c00, x0 = 0)
     uint64_t road_score_fn, road_scene_got;
     RtRaceEvent race_events[RT_RACE_EVENTS];   // race_scene.c; none: 20 and 15 fps apply everywhere
     // sdk offsets: the NVN2 driver's proc table (tools/gpu/nvn2_procs.py TABLES, the same rows)

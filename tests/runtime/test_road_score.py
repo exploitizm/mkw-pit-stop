@@ -1,4 +1,5 @@
-"""Check road_score.c (MKW_ROAD_SCORE): the road score in host code equals the game's main+0x2183410 (1.9.0) to the bit.
+"""Check road_score.c (MKW_ROAD_SCORE): the road score in host code equals the game's main+0x2183410 (1.9.0) and
+main+0x2155ef0 (1.8.0) to the bit.
 
 Why: the score picks the roads of a race, so one different bit could change it. Two levels, both with t_road_score.c:
 always, the shortcuts (box rejection, the skipped distance and powf) against the same code without them; and, given the
@@ -6,9 +7,10 @@ user's own generated C and ExeFS, against the lifted original with the game's ow
 4000 and 5000 unit limits, equal, empty and NaN pieces, and every float the powf and expf arguments can take. Negative
 control: a wrong limit must be caught. The copied game code stays in the test's temporary folder.
 Run: MKW_TEST_GENERATED_190=<generated C, desktop layout> MKW_TEST_EXEFS_190=<exefs> \\
-  uv run pytest tests/runtime/test_road_score.py (without them only the first level; skipped without Clang)
+  uv run pytest tests/runtime/test_road_score.py (or _180, any layout; without them only the first level; skipped without Clang)
 """
 
+import json
 import os
 import re
 import shutil
@@ -69,8 +71,62 @@ def test_a_wrong_limit_is_caught(tmp_path):
     assert any(r.returncode == 1 and "wrong" in r.stdout for r in run(exe, 4, 60))
 
 
-@pytest.fixture(scope="module")
-def lifted(tmp_path_factory):
+def lifted_180(tmp, gen, exefs):
+    """1.8.0's copy: the functions are followed from the score itself, the bases read from the generated layout.json."""
+    sys.path.insert(0, str(ROOT / "recomp"))
+    from module import Module
+
+    base = {m["name"]: int(m["base"], 16) for m in json.loads((gen / "layout.json").read_text())}
+    mods = {n: Module(n, exefs / n, base[n]) for n in ("main", "sdk")}
+    score, list_got = base["main"] + 0x2155EF0, base["main"] + 0x36CE848
+    code = {}
+    for n in mods:
+        for chunk in (gen / n).glob("*.c"):
+            for m in re.finditer(r"^void (f_[0-9a-f]+)\(Cpu \*c\) \{\n.*?^\}\n", chunk.read_text(), re.S | re.M):
+                code[m[1]] = m[0]
+    sdk = {s[0]: base["sdk"] + s[3] for s in mods["sdk"].nso.syms if s[2]}
+    slots = {}   # GOT slot: the sdk symbol it holds
+    for m in mods.values():
+        for off, _, sym, _ in m.nso.relocs:
+            if sym and m.nso.syms[sym][0] in sdk:
+                slots[m.base + off] = m.nso.syms[sym][0]
+    bodies, todo, imports = {}, [f"f_{score:x}"], {}
+    while todo:
+        name = todo.pop()
+        if name in bodies:
+            continue
+        body = bodies[name] = code[name]
+        todo += re.findall(r"\bf_[0-9a-f]+\b", body)
+        stub = r"x16 = \(uint64_t\)\((0x[0-9a-f]+)ull\);\n    \{ uint64_t ea = x16 \+ (0x[0-9a-f]+)ull"
+        for page, off in re.findall(stub, body):
+            at = int(page, 16) + int(off, 16)
+            imports[at] = sdk[slots[at]]
+            todo.append(f"f_{imports[at]:x}")
+    decl = "".join(f"void {n}(Cpu *c);\n" for n in sorted(bodies))
+    (tmp / "lifted.c").write_text('#include "cpu.h"\n#include "simd.h"\n' + decl + "\n".join(bodies.values()))
+    pages = {int(a, 16) & ~0xFFF for b in bodies.values() for a in re.findall(r"\((0x[0-9a-f]{9,})ull\);", b)}
+    pages |= {p + 0x1000 for p in pages} | {a & ~0xFFF for a in (list_got, *imports)}
+    rows = []
+    for p in sorted(pages):
+        for m in mods.values():
+            if m.in_image(p, 4096):
+                (tmp / f"{p:x}").write_bytes(m.image[p - m.base : p - m.base + 4096])
+                rows.append(f'{{{p:#x}, "{p:x}"}}')
+    table = ", ".join(f"{{{slot:#x}, {fn:#x}, f_{fn:x}}}" for slot, fn in imports.items())
+    (tmp / "lifted.h").write_text(
+        decl + f"#define SCORE f_{score:x}\n#define POWF f_{sdk['powf']:x}\n#define EXPF f_{sdk['expf']:x}\n"
+        f"#define LIST_GOT {list_got:#x}\n#define IMPORTS {table}\n#define PAGES {', '.join(rows)}\n"
+    )
+    return tmp
+
+
+@pytest.fixture(scope="module", params=[180, 190])
+def lifted(request, tmp_path_factory):
+    if request.param == 180:
+        gen, exefs = os.environ.get("MKW_TEST_GENERATED_180"), os.environ.get("MKW_TEST_EXEFS_180")
+        if not gen or not exefs:
+            pytest.skip("needs MKW_TEST_GENERATED_180 and MKW_TEST_EXEFS_180")
+        return lifted_180(tmp_path_factory.mktemp("road180"), Path(gen), Path(exefs))
     gen, exefs = os.environ.get("MKW_TEST_GENERATED_190"), os.environ.get("MKW_TEST_EXEFS_190")
     if not gen or not exefs:
         pytest.skip("needs MKW_TEST_GENERATED_190 and MKW_TEST_EXEFS_190")

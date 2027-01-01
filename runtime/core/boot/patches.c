@@ -48,7 +48,7 @@
 #define TEXHEAP_FREE_HOST 0xdb0  // patch page offset of host_texheap_free (set texheap, all versions)
 #define TEXHEAP_INIT_HOST 0xda0  // patch page offset of host_texheap_init (set texheap, all versions)
 #define MOTION_BUDGET_HOST 0xd10 // shared-memory budget for the motion bake (1.8.0/1.9.0)
-#define ROAD_SCORE_HOST 0xcf0    // patch page offset of host_road_score (set roadscore, 1.9.0)
+#define ROAD_SCORE_HOST 0xcf0    // patch page offset of host_road_score (set roadscore, 1.8.0/1.9.0)
 #define PANE_MATRIX_HOST 0xdf0   // patch page offset of host_pane_matrix (set aspect, 1.8.0), below race_scene.c's
                                  // 0xe00-0xef0: race_scene.c, one per node (RT_RACE_HOST)
 // The guest functions the sets call or recognise, per game version (version.h; 1.0.0: main+0x233358 RenderBuffer
