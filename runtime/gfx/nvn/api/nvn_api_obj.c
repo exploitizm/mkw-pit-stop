@@ -770,6 +770,30 @@ static void acquire_wait(const win_t *w, int idx, uint64_t pc) {
     }
 }
 
+// MKW_GATE_TRACE=1: where the presenting thread's frame goes, in 0.1 ms, elapsed/CPU: from the present to the acquire, in the acquire
+// (its deadline, then the GPU), from there to the next present; and the number of write-watch faults of the process.
+static struct { int on; uint64_t at, cpu, v[8], faults; } gt;
+uint64_t prot_watch_faults(int reset);
+void kern_fn_snap_dump(uint64_t frame, uint64_t since);                   // kernel_diag.c
+extern uint64_t gate_acquired_at;                                        // kernel_diag.c
+static void gate_part(int k) {
+    if (!gt.on) gt.on = cfg_get("MKW_GATE_TRACE") ? 1 : -1;
+    if (gt.on < 0) return;
+    const uint64_t now = plat_now_ns(), cpu = plat_self_cpu_ns();
+    if (gt.at) gt.v[2 * k] = now - gt.at, gt.v[2 * k + 1] = cpu - gt.cpu;
+    gt.at = now, gt.cpu = cpu;
+    __atomic_store_n(&gate_acquired_at, k == 2 ? now : 0, __ATOMIC_RELAXED);
+    if (k != 3) return;
+    static char s[1900]; static int at, n; static uint64_t frame;
+    const uint64_t f = prot_watch_faults(0);
+    frame++;
+    if (gt.v[6] > 20000000u) kern_fn_snap_dump(frame, now - gt.v[6]);
+    for (int i = 0; i < 8; i++) at += snprintf(s + at, sizeof s - (size_t)at, "%u,", (unsigned)(gt.v[i] / 100000));
+    at += snprintf(s + at, sizeof s - (size_t)at, "%u ", (unsigned)(f - gt.faults));
+    gt.faults = f;
+    memset(gt.v, 0, sizeof gt.v);
+    if (++n == 40) rt_log("gateparts %llu: %s", (unsigned long long)frame, s), n = 0, at = 0;
+}
 // NVNwindowAcquireTextureResult nvnWindowAcquireTexture(NVNwindow *w, NVNsync *s, int *index): blocks here, not in the
 // present, until the image's previous present plus one period has passed (the game often presents with a lock held).
 // That is the time the next frame goes to the display, so the image is free as soon as that time is reached.
@@ -782,11 +806,13 @@ NVN_API(nvnWindowAcquireTexture) {
     *out = idx;
     uint64_t at = idx < 4 ? o->avail[idx] : 0;
     lat_mark("acquire");
+    gate_part(0);
     if (at) {
         uint64_t p0 = perf_begin();
         sleep_until(at);
         perf_end(PERF_PACE, p0);
     }
+    gate_part(1);
     acquire_wait(o, idx, c->x[30]);
     // MKW_LOW_LATENCY (core/boot/frame_jit.c): no earlier than the frame's measured work before its slot
     uint64_t jit = frame_jit_start(o->pace ? o->pace + present_period(o) : 0);
@@ -796,6 +822,7 @@ NVN_API(nvnWindowAcquireTexture) {
         perf_end(PERF_PACE, p0);
     }
     lat_mark("acquire returns");
+    gate_part(2);
     acquired_note(o, idx, kern_now_ns());
     // The sync means "the display no longer reads this image". Presents are copies queued in submit order, so it is
     // already satisfied: fenced = 3 with fence 0.
@@ -806,6 +833,18 @@ NVN_API(nvnWindowAcquireTexture) {
     ret_x(c, NVN_WINDOW_ACQUIRE_TEXTURE_RESULT_SUCCESS);
 }
 
+// MKW_GATE=1: when the game presents, and with how many steps, on either back end.
+static void gate_front(uint64_t now, int steps) {
+    static uint64_t was, n, frame;
+    static char s[200 * 9 + 1];
+    static int at, on = -1;
+    if (on < 0) on = cfg_get("MKW_GATE") != NULL;
+    if (!on) return;
+    frame++;
+    if (was) at += snprintf(s + at, sizeof s - (size_t)at, "%.1f/%d ", now - was > 999000000u ? 999.0 : (double)(now - was) / 1e6, steps), n++;
+    was = now;
+    if (n == 200) rt_log("gatefront %llu: %s", (unsigned long long)frame, s), n = 0, at = 0;
+}
 // void nvnQueuePresentTexture(NVNqueue *q, NVNwindow *w, int index): queues the copy and returns at once. The display
 // time comes from the pacer: the back end's present thread holds the host present until then (back-edge pacing, as the
 // Switch's display flips at vblank), so the present cadence does not follow the replay time; one period later the
@@ -825,6 +864,8 @@ NVN_API(nvnQueuePresentTexture) {
     uint64_t period = present_period(o), now = kern_now_ns();
     if (o->pace) o->pace += (uint64_t)gfx_pace_nudge_take();   // the vblank phase moved (gfx_present.c)
     uint64_t slot = now + pace(&o->pace, now, period);
+    gate_front(now, o->interval);
+    gate_part(3);
     lat_game_present(slot);   // MKW_LATENCY, before the present thread can flip it
     frame_jit_present(slot, acquired_of(o, idx));
     gfx_backend()->present(t, o->crop, slot);

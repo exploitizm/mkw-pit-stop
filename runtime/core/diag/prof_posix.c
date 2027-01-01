@@ -360,6 +360,20 @@ static void running_top(int g, const char *gname, const Hit *hits, size_t m, uin
     if (!run || !frames) return;
     rt_log("prof:   %s running: %.2f ms/frame (%llu of %llu samples not in a wait, x %u us)", gname,
            run * (double)period_us / 1e3 / frames, (unsigned long long)run, (unsigned long long)all, period_us);
+    if (cfg_get("MKW_AGC_PROFILE_ALL")) {   // every function, for the split of a thread's time between libraries (profsplit.py)
+        char line[1800];
+        size_t at = 0;
+        for (size_t i = 0; i < m; i++) {
+            if (hits[i].group != g || !hits[i].c) continue;
+            char desc[192] = "", cdesc[128] = "";
+            func_name(hits[i].f, hits[i].kind, desc, sizeof desc);
+            if (!hits[i].kind && hits[i].cf) func_name(hits[i].cf, hits[i].ckind, cdesc, sizeof cdesc);
+            if (!hits[i].kind && is_wait(cdesc)) continue;
+            at += (size_t)snprintf(line + at, sizeof line - at, "|%.150s<-%.100s=%llu", desc, cdesc, (unsigned long long)hits[i].c);
+            if (at > 1500) rt_log("profall %s%s", gname, line), at = 0;
+        }
+        if (at) rt_log("profall %s%s", gname, line);
+    }
     for (int j = 0; j < 16 && top[j].c; j++) {
         char desc[192], cdesc[128];
         func_name(top[j].f, top[j].kind, desc, sizeof desc);

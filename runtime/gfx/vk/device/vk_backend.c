@@ -32,6 +32,7 @@
 #include "vk_temporal.h"
 #include "vk.h"
 #include "vk_exec.h"
+#include "gate_ops.h"
 #include "platform/platform.h"
 
 #define WEAK __attribute__((weak))
@@ -743,7 +744,9 @@ int vk_replay_async(void) {
 
 // The front end's view (nvn_api_core.c, nvn_api_cmd.c): replay is asynchronous only on this back end.
 // Not the null back end: the Vulkan one, wrapped or not (runtime/gfx/cap: a capture must not change how the run replays).
-int gfx_replay_async(void) { return gfx_backend() != &gfx_null_backend && vk_replay_async(); }
+int gfx_replay_async(void) {
+    return gfx_backend() != &gfx_null_backend && vk_replay_async();
+}
 
 // The newest submit number (nvn_submit_count) whose replay is done: recording copies it used may be freed.
 uint64_t gfx_replayed_submits(void) {
@@ -959,6 +962,19 @@ static void replay_core(void) {
 // submission, so a capture's replay (--replay with MKW_REPLAY_ASYNC=1) restores the memory the game wrote after a submit
 // while that submit is still to be recorded, as the game's threads do in a run.
 static _Thread_local int on_replay_thread;   // vk_be_held_fill: no capture there (held_wait's forced fills)
+static uint64_t gate_cpu, gate_draws, gate_frames, gate_t0;                // MKW_GATE=1 (gate_ops.h): as "agc: frame"
+static void gate_log(uint64_t frame) {
+    const uint64_t now = kern_now_ns();
+    gate_frames++;
+    gate_present(frame);
+    if (!gate_on() && !gate_ops_on()) return;
+    if (!gate_t0) { gate_t0 = now, gate_cpu = gate_draws = gate_frames = 0; return; }
+    if (now - gate_t0 < 5000000000ull) return;
+    rt_log("gate: frame %llu: %.2f ms a frame, %.0f draws, CPU time of submissions %.2f ms (%.3f us a draw)", (unsigned long long)frame, (double)(now - gate_t0) / 1e6 / (double)gate_frames,
+           (double)gate_draws / (double)gate_frames, (double)gate_cpu / 1e6 / (double)gate_frames, (double)gate_cpu / 1e3 / (double)(gate_draws ? gate_draws : 1));
+    gate_ops_log(frame, gate_frames);
+    gate_t0 = now, gate_cpu = gate_draws = gate_frames = 0;
+}
 static void replay_main(void *arg) {
     (void)arg;
     on_replay_thread = 1;
@@ -993,7 +1009,10 @@ static void replay_main(void *arg) {
             __atomic_store_n(&vk_replay_submit, it.submit_no, __ATOMIC_RELAXED);   // shadow syncs apply captures up to it
             vk_tl_replay(it.value, 0);
             vk_tex_reg_limit = it.reg_at;
+            const uint64_t gate_c0 = gate_on() ? plat_self_cpu_ns() : 0, gate_d0 = vk_exec_frame.draws_seen;
+            if (gate_ops_on()) for (int i = 0; i < it.n; i++) gate_ops_walk(nvn_op_first(it.h[i]), 0);
             uint64_t f = submit_sync(it.h, it.n);
+            gate_cpu += gate_on() ? plat_self_cpu_ns() - gate_c0 : 0, gate_draws += vk_exec_frame.draws_seen - gate_d0;
             vk_tex_reg_limit = 0;
             nvn_pin_sweep_point();   // the replay state is this thread's (nvn_api_cmd.c)
             vk_tl_replay(it.value, 1);
@@ -1017,6 +1036,7 @@ static void replay_main(void *arg) {
             vk_pstate_frame();
             uint64_t frame = __atomic_add_fetch(&gfx_counters.frames, 1, __ATOMIC_RELAXED);
             present_image(it.tex, it.has_crop ? it.crop : NULL, it.at, it.queued, frame, it.value);
+            gate_log(frame);
             vk_tl_present(it.value, frame);
             vk_texture_spin_update();
         }

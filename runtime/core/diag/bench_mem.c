@@ -21,6 +21,7 @@
 #include <string.h>
 
 #include "bench_mem.h"
+#include "cfg.h"
 #include "heap_census.h"
 #include "host.h"
 #include "vk.h"
@@ -33,10 +34,10 @@
 // Every measure in MiB, -1 when the platform has none. free: PS5 free direct memory (all areas), elsewhere the
 // machine's available memory; resident: PS5 the guest's backed memory, elsewhere the process's resident memory.
 enum { M_FREE, M_LARGEST, M_RESIDENT, M_PRIVATE, M_FLEX, M_CHEAP, M_VRAM, M_VMA, M_TEX, M_TEXREL, M_SPARSE, M_SHADOW, M_PTCPU,
-       M_PTGPU, M_N };
+       M_PTGPU, M_VMAHELD, M_N };   // the last: in VMA's blocks and used by nothing
 static const struct { const char *name; int low_is_bad; } measure[M_N] = {
     {"free", 1},  {"largest", 1}, {"resident", 0}, {"private", 0}, {"flex_free", 1}, {"c_heap", 0}, {"vram", 0},     {"vma", 0},
-    {"tex", 0},   {"tex_rel", 0}, {"sparse", 0},   {"shadow", 0},  {"pt_cpu_free", 1}, {"pt_gpu_free", 1},
+    {"tex", 0},   {"tex_rel", 0}, {"sparse", 0},   {"shadow", 0},  {"pt_cpu_free", 1}, {"pt_gpu_free", 1}, {"vma_held", 0},
 };
 typedef struct {
     uint64_t ns;
@@ -83,6 +84,7 @@ static void sample(Sample *s) {
     VkMemSnap vs;
     vk_mem_snap(&vs);
     s->v[M_VRAM] = vs.drv_usage ? (float)(vs.drv_usage * MIB) : -1.0f;   // 0: no VK_EXT_memory_budget
+    s->v[M_VMAHELD] = (float)((vs.vma_block > vs.vma_used ? vs.vma_block - vs.vma_used : 0) * MIB);
     s->v[M_VMA] = (float)(vs.vma_block * MIB), s->v[M_TEX] = (float)(vs.tex_live * MIB);
     s->v[M_TEXREL] = (float)(vs.tex_released * MIB), s->v[M_SPARSE] = (float)(vs.sparse * MIB);
     s->v[M_SHADOW] = (float)(vs.shadow * MIB);
@@ -181,6 +183,18 @@ static void blocks_log(void) {
     rt_log("%s", line);
 }
 
+// MKW_GATE_MEM=1: the least free memory and the largest C heap of every 5 samples, from the first present on: the peak of a whole
+// route with its start, not only of the race.
+static void gate_mem(const Sample *s) {
+    static int on = -1, k;
+    static float least, heap;
+    if (on < 0) on = cfg_get("MKW_GATE_MEM") != NULL;
+    if (!on) return;
+    if (!k || s->v[M_FREE] < least) least = s->v[M_FREE];
+    if (!k || s->v[M_CHEAP] > heap) heap = s->v[M_CHEAP];
+    if (++k == 5) rt_log("gatemem %.0f: least_free %.0f most_heap %.0f", (double)s->ns / 1e9, (double)least, (double)heap), k = 0;
+}
+
 static void sampler(void *arg) {
     (void)arg;
     uint64_t next_log = 0;
@@ -189,6 +203,7 @@ static void sampler(void *arg) {
         if (n < BENCH_MEM_SAMPLES) {
             sample(&samples[n]);
             __atomic_store_n(&nsamples, n + 1, __ATOMIC_RELEASE);
+            gate_mem(&samples[n]);
             if (samples[n].ns >= next_log) {
                 log_sample(&samples[n]);
                 churn_log("so far");

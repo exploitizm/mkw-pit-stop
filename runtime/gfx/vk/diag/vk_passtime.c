@@ -192,8 +192,10 @@ static void pt_pairs_log(uint64_t frame, uint64_t frames) {
 static void pt_log(uint64_t frame, uint64_t frames);
 
 void vk_pt_frame(uint64_t frame) {
-    if (frame % 600) return;
-    uint64_t frames = pt_frames0 && frame > pt_frames0 ? frame - pt_frames0 : 600;
+    static uint64_t every;                                               // MKW_PASS_EVERY: presents a line, 600
+    if (!every) every = cfg_get("MKW_PASS_EVERY") && atoi(cfg_get("MKW_PASS_EVERY")) > 0 ? (uint64_t)atoi(cfg_get("MKW_PASS_EVERY")) : 600;
+    if (frame % every) return;
+    uint64_t frames = pt_frames0 && frame > pt_frames0 ? frame - pt_frames0 : every;
     pt_frames0 = frame;
     pt_log(frame, frames);
 }
