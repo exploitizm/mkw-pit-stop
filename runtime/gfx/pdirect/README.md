@@ -1,7 +1,7 @@
 # runtime/gfx/pdirect
 
 `MKW_GPU=pdirect`: a second back end for the PS5 that records the GPU's packets itself, through the NVN2 adapter of
-ProsperoDirect (MIT, a library of its own), without Vulkan, RADV or VMA. Vulkan stays the default and the
+[ProsperoDirect](https://github.com/exploitizm/ProsperoDirect) (MIT, a library of its own), without Vulkan, RADV or VMA. Vulkan stays the default and the
 fallback. **The library is not part of this repository**: a build without it leaves this folder's code out and refuses
 `MKW_GPU=pdirect`. With it: `tools/ps5/build_game.py --pdirect DIR` (its checkout, for `include/pdirect/`) and
 `--library .../libpdirect.a`.
