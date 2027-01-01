@@ -409,17 +409,15 @@ def compile_ps5_game(layout: dict, exefs: Path, work: Path, jobs: int) -> list[P
     for name, _, _ in read_checked(gen, PROFILE):
         for src in sorted((gen / name).glob("*.c")):
             tasks.append((src, obj / f"{name}_{src.stem}.o", [*gen_flags, f"-I{ROOT / 'runtime/cpu'}"], "lift"))
-    # Recompile modules.o whenever rt_game_id changes (write marker)
-    gid_stamp = obj / ".rt_game_id"
-    force_modules = not gid_stamp.is_file() or gid_stamp.read_text(encoding="utf-8").strip() != rt_game_id
+    # modules.o is always compiled: it includes the generated headers, and patches.h (the patch sets) can change while
+    # modules.c does not. One kept from before a new set left that set off, with nothing in the log.
     tasks.append((modules_c, obj / "modules.o", [*tab_flags, *inc], "tables"))
     total, done = len(tasks), 0
 
     def one(item: tuple[Path, Path, list[str], str]) -> str:
         src, out, flags, kind = item
-        if kind != "tables" or not force_modules:
-            if out.is_file() and out.stat().st_mtime >= src.stat().st_mtime:
-                return ""
+        if kind != "tables" and out.is_file() and out.stat().st_mtime >= src.stat().st_mtime:
+            return ""
         r = subprocess.run([*cc, "-std=gnu11", *flags, "-c", str(src), "-o", str(out)],
                            capture_output=True, text=True, check=False)
         return "" if not r.returncode else f"{src.name}: {r.stderr.strip()[-300:]}"
@@ -431,7 +429,6 @@ def compile_ps5_game(layout: dict, exefs: Path, work: Path, jobs: int) -> list[P
             done += 1
             if done % 10 == 0 or done == total:
                 emit("progress", done, total)
-    gid_stamp.write_text(rt_game_id + "\n", encoding="utf-8")
     return [out for _, out, _, _ in tasks]
 
 
@@ -1150,7 +1147,8 @@ def main() -> int:
             save_state(work, state)
 
         rt_id = layout["rt_game_id"]
-        comp_key = f"{gen_key}:{rt_id}:{layout['is_zig']}"
+        # 2: modules.o always compiled; a work folder that kept an old one runs this step once more
+        comp_key = f"{gen_key}:{rt_id}:{layout['is_zig']}:2"
         if done_map.get("compile") == comp_key and (work / "lift-obj/modules.o").is_file():
             emit("skip", "compile")
             lift_objs = sorted((work / "lift-obj").glob("*.o"))
