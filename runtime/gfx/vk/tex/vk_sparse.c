@@ -1499,22 +1499,32 @@ uint64_t vk_sparse_dump(void (*emit)(const void *key, uint32_t klen, const void 
     vk_upload_flush(1);
     sp_take();
     uint64_t bytes = 0;
-    for (uint32_t i = 0; i < slots.cap; i++) {
-        Slot *sl = slots.vals ? slots.vals[i] : NULL;
-        if (!sl || !sl->written || !sl->blk->buf) continue;
-        VkDeviceSize n = sl->blk->slot_size;
+    enum { AT_ONCE = 256 };   // slots of one size read back with one fence
+    for (uint32_t i = 0; i < slots.cap && slots.vals;) {
+        Slot *of[AT_ONCE];
+        uint32_t n_of = 0;
+        VkDeviceSize n = 0;
+        for (; i < slots.cap && n_of < AT_ONCE; i++) {
+            Slot *sl = slots.vals[i];
+            if (!sl || !sl->written || !sl->blk->buf) continue;
+            if (n && sl->blk->slot_size != n) break;
+            n = sl->blk->slot_size, of[n_of++] = sl;
+        }
+        if (!n_of) break;
         VkBuffer sb;
         VmaAllocation sa;
-        uint8_t *map = vk_staging(n, &sb, &sa);
+        uint8_t *map = vk_staging(n * n_of, &sb, &sa);
         VkCommandBuffer cb = vk_upload_begin();
-        VkBufferCopy cp = {(VkDeviceSize)sl->idx * n, 0, n};
-        vkCmdCopyBuffer(cb, sl->blk->buf, sb, 1, &cp);
+        for (uint32_t k = 0; k < n_of; k++) {
+            VkBufferCopy cp = {(VkDeviceSize)of[k]->idx * n, k * n, n};
+            vkCmdCopyBuffer(cb, of[k]->blk->buf, sb, 1, &cp);
+        }
         vk_upload_end();
         vk_upload_flush(1);
         vmaInvalidateAllocation(vk_ctx()->vma, sa, 0, VK_WHOLE_SIZE);
-        emit(&sl->key, sizeof sl->key, map, n, ctx);
+        for (uint32_t k = 0; k < n_of; k++) emit(&of[k]->key, sizeof of[k]->key, map + k * n, n, ctx);
         vmaDestroyBuffer(vk_ctx()->vma, sb, sa);
-        bytes += n;
+        bytes += n * n_of;
     }
     sp_give();
     return bytes;
