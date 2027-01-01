@@ -308,7 +308,7 @@ void bench_frame(uint64_t frame) {
         __atomic_store_n(&finish_ns, fin ? fin : now, __ATOMIC_RELEASE);   // no more marks
         bench_mem_stop();
         report(fin ? fin : now, fin != 0);
-        if (cfg_get("MKW_AGC_STAY")) return;   // the game goes on, for what follows a race
+        if (cfg_get("MKW_PDIRECT_STAY")) return;   // the game goes on, for what follows a race
         fflush(stderr);
         plat_exit(0);
     }

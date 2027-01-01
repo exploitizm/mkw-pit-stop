@@ -1,5 +1,5 @@
 // Care of the PS5 title heap (malloc for the whole title), off the frame's threads and the same for every renderer: the
-// Vulkan back end calls it from its headroom thread, the AGC one from a thread of its own. Call it every 200 ms while
+// Vulkan back end calls it from its headroom thread, the ProsperoDirect one from a thread of its own. Call it every 200 ms while
 // the largest free area of direct memory is under 128 MiB, and every 500 ms otherwise.
 #ifdef MKW_PS5_NATIVE
 #include <stdint.h>

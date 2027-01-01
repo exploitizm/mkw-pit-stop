@@ -7,8 +7,8 @@
 #include <string.h>
 
 #include "cap.h"
-#ifdef MKW_AGC
-#include "agc_backend.h"
+#ifdef MKW_PDIRECT
+#include "pdirect_backend.h"
 #endif
 #include "cfg.h"
 #include "gfx.h"
@@ -36,8 +36,8 @@ const GfxBackend *gfx_backend(void) {
     const GfxBackend *b = __atomic_load_n(&chosen, __ATOMIC_ACQUIRE);
     if (b) return b;
     const char *gpu = rt_config()->gpu;
-#ifdef MKW_AGC
-    if (gpu && !strcmp(gpu, "agc")) b = &gfx_agc_backend;
+#ifdef MKW_PDIRECT
+    if (gpu && !strcmp(gpu, "pdirect")) b = &gfx_pdirect_backend;
     else
 #endif
     b = gpu && !strcmp(gpu, "null") ? &gfx_null_backend : cap_wrap(&gfx_vulkan_backend);
@@ -47,7 +47,7 @@ const GfxBackend *gfx_backend(void) {
 
 int gfx_without_vulkan(void) {
     const char *gpu = cfg_get("MKW_GPU");
-    return gpu && (!strcmp(gpu, "null") || !strcmp(gpu, "agc"));
+    return gpu && (!strcmp(gpu, "null") || !strcmp(gpu, "pdirect"));
 }
 
 static uint64_t fence;

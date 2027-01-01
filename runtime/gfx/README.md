@@ -2,7 +2,7 @@
 
 | Folder | Contents |
 |---|---|
-| [agc/](agc/README.md) | `MKW_GPU=agc`, PS5 only: a back end without Vulkan over the ProsperoDirect library, which is not part of this repository; left out of a build without it |
+| [pdirect/](pdirect/README.md) | `MKW_GPU=pdirect`, PS5 only: a back end without Vulkan over the ProsperoDirect library, which is not part of this repository; left out of a build without it |
 | [cap/](cap/README.md) | Frame capture (`MKW_CAPTURE`) and its replay without the game (`mkw --replay`) |
 | [nvn/](nvn/README.md) | NVN front end: implements the `nvn*` functions on our own objects stored inside the game's objects; NVN2, textures (ASTC, deswizzle), window, shaders |
 | [vk/](vk/README.md) | Vulkan back end: records what the front end logged and submits it; memory, pipelines, textures, synchronization, FSR |

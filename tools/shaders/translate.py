@@ -287,7 +287,7 @@ def main() -> None:
         "--mesh-own-sizes",
         action="store_true",
         help="mesh programs with the vertices and triangles they declare, not cut at 32 and 64 (glsl/head.py mesh_output_ext): "
-        "for the back end of MKW_GPU=agc. Vulkan's SPIR-V stays as it is: one of them then needs a workgroup of 256, and "
+        "for the back end of MKW_GPU=pdirect. Vulkan's SPIR-V stays as it is: one of them then needs a workgroup of 256, and "
         "a device need not allow more than 128 (maxMeshWorkGroupInvocations)",
     )
     ap.add_argument("--native", action="store_true", help="use the prebuilt C translator, without Python passes")

@@ -25,8 +25,8 @@
 #include "cfg.h"
 #include "flight.h"
 #include "gfx.h"
-#ifdef MKW_AGC
-#include "agc_backend.h"
+#ifdef MKW_PDIRECT
+#include "pdirect_backend.h"
 #endif
 #include "hangwatch.h"
 #include "host.h"
@@ -748,8 +748,8 @@ int vk_replay_async(void) {
 // The front end's view (nvn_api_core.c, nvn_api_cmd.c): replay is asynchronous only on this back end.
 // Not the null back end: the Vulkan one, wrapped or not (runtime/gfx/cap: a capture must not change how the run replays).
 int gfx_replay_async(void) {
-#ifdef MKW_AGC
-    if (gfx_backend() == &gfx_agc_backend) return 1;
+#ifdef MKW_PDIRECT
+    if (gfx_backend() == &gfx_pdirect_backend) return 1;
 #endif
     return gfx_backend() != &gfx_null_backend && vk_replay_async();
 }
@@ -757,8 +757,8 @@ int gfx_replay_async(void) {
 // The newest submit number (nvn_submit_count) whose replay is done: recording copies it used may be freed.
 uint64_t gfx_replayed_submits(void) {
     if (!gfx_replay_async()) return nvn_submit_count();
-#ifdef MKW_AGC
-    if (gfx_backend() == &gfx_agc_backend) return agc_replayed_submits();
+#ifdef MKW_PDIRECT
+    if (gfx_backend() == &gfx_pdirect_backend) return pd_replayed_submits();
 #endif
     plat_mutex_lock_shared(&rl);
     uint64_t v = r_submit_done;
@@ -971,7 +971,7 @@ static void replay_core(void) {
 // submission, so a capture's replay (--replay with MKW_REPLAY_ASYNC=1) restores the memory the game wrote after a submit
 // while that submit is still to be recorded, as the game's threads do in a run.
 static _Thread_local int on_replay_thread;   // vk_be_held_fill: no capture there (held_wait's forced fills)
-static uint64_t gate_cpu, gate_draws, gate_frames, gate_t0;                // MKW_GATE=1 (gate_ops.h): as "agc: frame"
+static uint64_t gate_cpu, gate_draws, gate_frames, gate_t0;                // MKW_GATE=1 (gate_ops.h): as "pdirect: frame"
 static void gate_log(uint64_t frame) {
     const uint64_t now = kern_now_ns();
     gate_frames++;

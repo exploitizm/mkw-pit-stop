@@ -360,7 +360,7 @@ static void running_top(int g, const char *gname, const Hit *hits, size_t m, uin
     if (!run || !frames) return;
     rt_log("prof:   %s running: %.2f ms/frame (%llu of %llu samples not in a wait, x %u us)", gname,
            run * (double)period_us / 1e3 / frames, (unsigned long long)run, (unsigned long long)all, period_us);
-    if (cfg_get("MKW_AGC_PROFILE_ALL")) {   // every function, for the split of a thread's time between libraries (profsplit.py)
+    if (cfg_get("MKW_PDIRECT_PROFILE_ALL")) {   // every function, for the split of a thread's time between libraries (profsplit.py)
         char line[1800];
         size_t at = 0;
         for (size_t i = 0; i < m; i++) {

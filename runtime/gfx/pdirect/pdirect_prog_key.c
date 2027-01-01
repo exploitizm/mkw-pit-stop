@@ -1,5 +1,5 @@
 // Clean-room FIPS 180-4 SHA-256 and NVN2 shader program key calculation.
-#ifdef MKW_AGC   // tools/ps5/build_game.py --pdirect
+#ifdef MKW_PDIRECT   // tools/ps5/build_game.py --pdirect
 #include "sha256.h"
 
 #include <stdlib.h>
