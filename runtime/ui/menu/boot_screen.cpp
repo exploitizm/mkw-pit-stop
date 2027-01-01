@@ -85,7 +85,7 @@ extern "C" void boot_screen_start(void) {
     int on = v && strcmp(v, "0");
 #endif
     const char *gpu = cfg_get("MKW_GPU");
-    if (!on || (gpu && !strcmp(gpu, "null")) || g_active.load()) return;
+    if (!on || gfx_without_vulkan() || g_active.load()) return;
     g_t0 = plat_now_ns();
     menu_set_placeholder(draw_boot, nullptr);
     g_active.store(1, std::memory_order_release);

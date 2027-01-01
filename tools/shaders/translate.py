@@ -6,7 +6,7 @@ handled yet, ranked by how many programs each blocks.
 
 Usage: uv run tools/shaders/translate.py [--shaders build/shaders] [--out build/spirv] [--stage ps] [--top N]
                                          [--dumped DIR] [--spec FILE] [--glslc PATH] [--no-validate] [--progress] [--native]
-                                         [--base DIR]
+                                         [--base DIR] [--mesh-own-sizes]
 Writes <out>/<key>.{glsl,spv,res.json,result} and <out>/failed.tsv (each failure reason with its programs). A program whose GLSL comes out the same as in the last pass keeps its
 SPIR-V and result without glslc or spirv-val (glslc is ~75 % of the time: 196 ms a program, 30/10/2026), so after a
 translator change only the programs it touched are compiled again; --full compiles everything. The GLSL's sha256 also
@@ -66,6 +66,13 @@ def init(spec: Path = SPEC, glslc: str = GLSLC, validate: bool = True, base: str
     GLSLC, VALIDATE, BASE = glslc, validate, base
     shaderc_lib.PERFORMANCE = GLSLC_O
     _shaderc = Shaderc.near(glslc)
+    if _shaderc and mesh_own_sizes():
+        _shaderc.mesh_group_x(256)
+
+
+def mesh_own_sizes() -> bool:
+    """--mesh-own-sizes, for the workers too."""
+    return os.environ.get("SM86_MESH_OWN_SIZES") == "1"
 
 
 def link_base(key: str, out: str) -> None:
@@ -161,6 +168,7 @@ def translate_one(
             src, refl = glsl.translate(
                 sph, insns, stage, glsl.compute_shape(ctl) if stage == "cs" else None, c1,
                 mesh_control=mesh_control(ctl, gsph),
+                mesh_own_sizes=mesh_own_sizes(),
             )  # fmt: skip
         except glsl.Unsupported as e:
             return f"unsupported: {e}", ""
@@ -208,7 +216,8 @@ def compile_check(gl: Path, spv: Path, stage: str) -> str:
             put(spv, code)
     else:
         tmp = spv.with_name(spv.name + ".tmp")
-        r = subprocess.run([GLSLC, "--target-env=vulkan1.3", f"-fshader-stage={GLSLC_STAGE[stage]}", f"-O{GLSLC_O}", str(gl),
+        r = subprocess.run([GLSLC, "--target-env=vulkan1.3", f"-fshader-stage={GLSLC_STAGE[stage]}", f"-O{GLSLC_O}",
+                            *(["-flimit=MaxMeshWorkGroupSizeX_EXT 256"] if mesh_own_sizes() else []), str(gl),
                             "-o", str(tmp)], capture_output=True, text=True, check=False)  # fmt: skip
         if r.returncode and not r.stderr.strip():
             # glslc crashed (it prints nothing): no verdict, so the program is not recorded as failed and the next run
@@ -274,6 +283,13 @@ def main() -> None:
         help="hand-written C decoder or local specification oracle",
     )
     ap.add_argument("--spec", type=Path, default=SPEC, help="local oracle specification (only with --decoder spec)")
+    ap.add_argument(
+        "--mesh-own-sizes",
+        action="store_true",
+        help="mesh programs with the vertices and triangles they declare, not cut at 32 and 64 (glsl/head.py mesh_output_ext): "
+        "for the back end of MKW_GPU=pdirect. Vulkan's SPIR-V stays as it is: one of them then needs a workgroup of 256, and "
+        "a device need not allow more than 128 (maxMeshWorkGroupInvocations)",
+    )
     ap.add_argument("--native", action="store_true", help="use the prebuilt C translator, without Python passes")
     ap.add_argument("--native-library", type=Path, default=ROOT / "build/sm86-translator/libsm86.so")
     ap.add_argument("--glslc", default=GLSLC, help="the glslc to run (the player's setup ships its own)")
@@ -290,6 +306,9 @@ def main() -> None:
     ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2), help="parallel translations")
     args = ap.parse_args()
     os.environ["SM86_DECODER"] = args.decoder
+    if args.mesh_own_sizes and args.native:
+        ap.error("--mesh-own-sizes: the C translator has no such form")
+    os.environ["SM86_MESH_OWN_SIZES"] = "1" if args.mesh_own_sizes else "0"
     args.out.mkdir(parents=True, exist_ok=True)
     with (args.shaders / "index.csv").open() as f:
         rows = [r for r in csv.DictReader(f) if not args.stage or r["stage"] == args.stage]
@@ -300,6 +319,8 @@ def main() -> None:
         rows = rows[:: len(rows) // args.sample][: args.sample]
     native = args.native_library.resolve() if args.native else None
     th = translator_hash(args.spec)
+    if args.mesh_own_sizes:
+        th = hashlib.sha256((th + "mesh-own-sizes").encode()).hexdigest()
     if native:
         th = hashlib.sha256((th + "native").encode() + native.read_bytes()).hexdigest()
     jobs = (

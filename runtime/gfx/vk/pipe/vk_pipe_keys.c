@@ -717,8 +717,7 @@ static int prewarm_mark(char *path, size_t cap) {
 }
 
 static void prewarm_run(void) {
-    const char *gpu = rt_config()->gpu;
-    if (!A.on || (gpu && !strcmp(gpu, "null"))) return;
+    if (!A.on || gfx_without_vulkan()) return;
     if (!cfg_bool("MKW_PIPE_PREBUILD")) {   // prebuild_start logs the off case
         ensure_init();
         return;

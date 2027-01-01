@@ -170,6 +170,7 @@ extern const GfxBackend gfx_null_backend, gfx_vulkan_backend;
 // empty and waited MKW_QUEUE_HOLD_MS, a present or a drain is queued behind them. Not under a back-end lock: it fills
 // through held_fill. Returns the waits it let go.
 int gfx_held_force(void);
+int gfx_without_vulkan(void);                             // 1 with MKW_GPU=null or pdirect: nothing may start Vulkan
 const GfxBackend *gfx_backend(void);                       // MKW_GPU=null|vulkan (default vulkan)
 
 // ---- NVN front end (nvn_procs.c)

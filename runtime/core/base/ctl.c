@@ -159,9 +159,23 @@ static void ctl_main(void *arg) {
     rt_log("ctl: %s closed", path);
 }
 
+#ifdef MKW_PS5_NATIVE
+// No FIFO there that FTP could write to: a file that is put in place whole (sent under another name, then renamed), read and removed.
+static void ctl_file(void *arg) {
+    for (;; plat_wait_ns(100000000u)) {
+        FILE *f = fopen(arg, "r");
+        if (!f) continue;
+        char all[4096], *next = all;
+        const size_t n = fread(all, 1, sizeof all - 1, f);
+        fclose(f), remove(arg), all[n] = 0;
+        for (char *line; (line = strsep(&next, "\n"));) if (*line) ctl_run(line);
+    }
+}
+#endif
 void ctl_init(void) {
 #ifdef MKW_PS5_NATIVE
-    return;
+    const char *file = cfg_get("MKW_CTL");
+    if (file && *file && plat_thread_spawn(ctl_file, (void *)file, "ctl", 0)) rt_log("ctl: reading commands from the file %s", file);
 #else
     const char *path = cfg_get("MKW_CTL");
     if (!path || !*path) return;

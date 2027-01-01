@@ -1153,8 +1153,19 @@ int main(int argc, char **argv) {
     cfg = (RtConfig){.exefs = rt_default_exefs, .romfs = rt_default_romfs, .profile = rt_default_profile,
                      .gpu = cfg_get("MKW_GPU")};
     portable_paths(&cfg);   // command-line paths below still win
-    if (cfg.gpu && strcmp(cfg.gpu, "null") && strcmp(cfg.gpu, "vulkan")) {
-        rt_logf("MKW_GPU must be null or vulkan, not '%s'\n", cfg.gpu);
+#ifdef MKW_PDIRECT
+    const int pdirect = cfg.gpu && !strcmp(cfg.gpu, "pdirect");   // runtime/gfx/pdirect, in a build with ProsperoDirect
+#else
+    const int pdirect = 0;
+#endif
+    if (cfg.gpu && strcmp(cfg.gpu, "null") && strcmp(cfg.gpu, "vulkan") && !pdirect) {
+        rt_logf("MKW_GPU must be null or vulkan%s, not '%s'\n",
+#ifdef MKW_PDIRECT
+                ", or pdirect",
+#else
+                "",
+#endif
+                cfg.gpu);
         return 2;
     }
     // --replay DIR [options]: a capture (runtime/gfx/cap) through the back end, without the game

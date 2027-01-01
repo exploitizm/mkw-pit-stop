@@ -743,12 +743,75 @@ static void fsites_add(uint64_t fn, uint64_t lr) {   // fns_lock held
     }
 }
 
+// MKW_GATE_TRACE: only while the main thread is blocked and its last acquire returned more than 10 ms ago (0: it has presented), and
+// with those that are off a core without a wait (their function's address + 1). What holds up the slow frames.
+uint64_t gate_acquired_at;
+static uint64_t mw_wait_obj[4][2];
+static void mw_add(uint64_t a) {
+    for (uint32_t i = (uint32_t)((a >> 2) * 0x9E3779B1u) % MW_N, k = 0; k < 32; k++, i = (i + 1) % MW_N) {
+        if (mwf[i].addr == a) { mwf[i].n++; return; }
+        if (!mwf[i].addr) { mwf[i].addr = a, mwf[i].n = 1; return; }
+    }
+}
+static int mw_late(void) {
+    static int on = -1;
+    if (on < 0) on = cfg_get("MKW_GATE_TRACE") != NULL;
+    if (!on) return 1;
+    const uint64_t at = __atomic_load_n(&gate_acquired_at, __ATOMIC_RELAXED);
+    return at && plat_now_ns() - at > 10000000u;
+}
+// MKW_GATE_TRACE with MKW_PROFILE_FN: what every game thread did in the last SNT ticks, printed for a slow frame.
+enum { SNT = 64, SNW = 128 };
+typedef struct { RtThread *t; uint64_t fn, obj; char st; } Snap;
+static Snap sn[SNT][SNW];
+static uint64_t sn_at[SNT], sn_n;
+static int snap_on(void) { static int on = -1; if (on < 0) on = cfg_get("MKW_GATE_TRACE") != NULL; return on; }
+static void snap(void) {                                                 // G and fns_lock held
+    const uint64_t i = sn_n % SNT;
+    int k = 0;
+    sn_at[i] = plat_now_ns();
+    for (RtThread *t = g_all; t && k < SNW; t = t->all) {
+        char s = t->cur_core >= 0 ? (__atomic_load_n(&t->gpu_wait, __ATOMIC_RELAXED) ? 'G' : 'R') : t->wkind == W_LOCK ? 'L' : t->wkind == W_CONDVAR ? 'V' : t->wkind == W_ADDRESS ? 'A' : t->wkind == W_NONE ? 'h' : 'w';
+        if (s == 'h') for (const RtThread *p = g_core_wait; p; p = p->cnext) if (p == t) s = 'C';
+        sn[i][k++] = (Snap){t, __atomic_load_n(&t->prof_fn, __ATOMIC_RELAXED), s == 'A' || s == 'L' || s == 'V' ? t->waddr : 0, s};
+    }
+    if (k < SNW) sn[i][k].t = NULL;
+    sn_n++;
+}
+void kern_fn_snap_dump(uint64_t frame, uint64_t since) {
+    static int left = 12; static uint64_t next;
+    if (!sn_n || left <= 0 || frame < next) return;
+    left--, next = frame + 53;
+    plat_mutex_lock(&fns_lock);
+    uint64_t a = sn_n > SNT ? sn_n - SNT : 0;
+    while (a < sn_n && sn_at[a % SNT] < since) a++;
+    rt_log("snap: frame %llu, %llu ticks since its acquire", (unsigned long long)frame, (unsigned long long)(sn_n - a));
+    if (a < sn_n)
+        for (int w = 0; w < SNW && sn[(sn_n - 1) % SNT][w].t; w++) {
+            RtThread *t = sn[(sn_n - 1) % SNT][w].t;
+            char line[SNT + 1], what[900]; int n = 0, o = 0, live = 0; uint64_t lf = 0, lo = 0; char ls = 0;
+            what[0] = 0;
+            for (uint64_t i = a; i < sn_n; i++) {
+                const Snap *s = NULL;
+                for (int j = 0; j < SNW && sn[i % SNT][j].t; j++) if (sn[i % SNT][j].t == t) s = &sn[i % SNT][j];
+                line[n++] = s ? s->st : '-';
+                if (!s) continue;
+                live |= s->st == 'R' || s->st == 'C' || s->st == 'G';
+                if ((s->fn != lf || s->obj != lo || s->st != ls) && o < 820) o += snprintf(what + o, sizeof what - (size_t)o, " %llu%c%llx%s%llx", (unsigned long long)(i - a), s->st, (unsigned long long)(s->fn & 0xfffffff), s->obj ? "@" : "", (unsigned long long)(s->obj & 0xfffffff));
+                lf = s->fn, lo = s->obj, ls = s->st;
+            }
+            line[n] = 0;
+            if (live || t->is_main) rt_log("snap:  %s%x prio %d core %d %s%s", t->is_main ? "MAIN " : "", t->handle, t->prio, t->core, line, what);
+        }
+    plat_mutex_unlock(&fns_lock);
+}
 static void fn_sampler_main(void *arg) {
     (void)arg;
     for (;;) {
         plat_sleep_ns((uint64_t)fns_period_us * 1000ull);
         lock();   // the thread list; held for a few microseconds
         plat_mutex_lock(&fns_lock);
+        if (snap_on()) snap();
         for (RtThread *t = g_all; t; t = t->all) {
             fns_threads++;
             if (t->cur_core < 0) continue;
@@ -765,7 +828,8 @@ static void fn_sampler_main(void *arg) {
         // While main is blocked on an address: how many game threads run then, and in what. A job chain that works
         // shows threads running; one that waits on something outside the game's threads (the GPU, the replay) shows
         // none. (The thread that woke main last is no guide: main is woken by a different worker from wait to wait.)
-        if (mw_on > 0 && m && m->cur_core < 0 && m->wkind == W_ADDRESS) {
+        if (mw_on > 0 && m && m->cur_core < 0 && mw_late()) {
+            mw_wait_obj[m->wkind == W_ADDRESS ? 0 : m->wkind == W_NONE ? 1 : 2][0]++;
             mw_ticks++;
             int nrun = 0;
             for (RtThread *w = g_all; w; w = w->all) {
@@ -773,12 +837,10 @@ static void fn_sampler_main(void *arg) {
                 if (w->cur_core >= 0) {
                     nrun++;
                     uint64_t a = __atomic_load_n(&w->prof_fn, __ATOMIC_RELAXED);
-                    for (uint32_t i = (uint32_t)((a >> 2) * 0x9E3779B1u) % MW_N, k = 0; k < 32; k++, i = (i + 1) % MW_N) {
-                        if (mwf[i].addr == a) { mwf[i].n++; break; }
-                        if (!mwf[i].addr) { mwf[i].addr = a, mwf[i].n = 1; break; }
-                    }
+                    mw_add(__atomic_load_n(&w->gpu_wait, __ATOMIC_RELAXED) ? a | 2 : a);
                 } else if (w->wkind == W_NONE) {
                     mw_core++;   // waiting for a core, or in a blocking host call (thread-ticks)
+                    mw_add(__atomic_load_n(&w->prof_fn, __ATOMIC_RELAXED) | 1);
                 }
             }
             mw_nrun[nrun < 7 ? nrun : 7]++;
@@ -872,6 +934,8 @@ void kern_fn_profile_report(uint64_t frame, uint64_t frames) {
         ldr_describe(tops[j].lr, l, sizeof l);
         rt_log("prof:   s%-2d %5.1f%% %6.2f ms/f  %s <- %s", j + 1, 100.0 * tops[j].n / run, tops[j].n * per, d, l);
     }
+    rt_log("prof: main waited on an address %llu, nothing %llu, else %llu ticks", (unsigned long long)mw_wait_obj[0][0], (unsigned long long)mw_wait_obj[1][0], (unsigned long long)mw_wait_obj[2][0]);
+    memset(mw_wait_obj, 0, sizeof mw_wait_obj);
     if (m_ticks) {
         char hist[256];
         int o = 0;
@@ -882,8 +946,8 @@ void kern_fn_profile_report(uint64_t frame, uint64_t frames) {
                (unsigned long long)frame, m_ticks * per, (double)m_run / m_ticks, (double)m_core / m_ticks, hist);
         for (int j = 0; j < MWTOP && mwt[j].n; j++) {
             char d[160];
-            ldr_describe(mwt[j].addr, d, sizeof d);
-            rt_log("prof:   while main waits, running in %s: %.2f thread-ms/f", d, mwt[j].n * per);
+            ldr_describe(mwt[j].addr & ~3ull, d, sizeof d);
+            rt_log("prof:   while main waits, %s in %s: %.2f thread-ms/f", mwt[j].addr & 1 ? "off a core" : mwt[j].addr & 2 ? "in a GPU wait" : "running", d, mwt[j].n * per);
         }
     }
 }

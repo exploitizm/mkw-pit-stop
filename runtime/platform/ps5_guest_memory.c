@@ -1581,9 +1581,13 @@ static bool change(uint64_t address, uint64_t bytes, Change action, int protecti
                       sceKernelMprotect((void *)(uintptr_t)address, bytes, flags[protection]));
     }
 
-    // Reject invalid spans before making any changes.
-    if ((action == DECOMMIT || (action == PROTECT && protection == PLAT_PROT_NONE)) &&
-        prot_watch_has_gpu(address, bytes))
+    // Reject invalid spans before making any changes. Only native pages that lie in the span as a whole lose their
+    // access: one shared with a neighbour keeps the widest mode of its parts (ps5_mixed.c change_native). A thread's
+    // stack may begin 4 KiB after a pool the GPU uses.
+    const uint64_t in_lo = (address + PS5_MEM_PAGE - 1) & ~(uint64_t)(PS5_MEM_PAGE - 1),
+                   in_hi = end & ~(uint64_t)(PS5_MEM_PAGE - 1);
+    if ((action == DECOMMIT || (action == PROTECT && protection == PLAT_PROT_NONE)) && in_lo < in_hi &&
+        prot_watch_has_gpu(in_lo, in_hi - in_lo))
         return false;
     // Each page's state under its unit's lock: a release of the unit's backing (plat_mem_reclaim_zeros, of frozen
     // units only, or plat_mem_release_*) unmaps it and reserves it again under that lock, and in between the page

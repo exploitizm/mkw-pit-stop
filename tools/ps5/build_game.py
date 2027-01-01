@@ -155,7 +155,7 @@ def compile_objects(sdk: Path, template: Path, includes: list[Path], env: dict[s
                     pgo_use: Path | None = None, gen_opt: str = "O1",
                     gen_frame_pointers: bool = False, ext: list[Path] | None = None,
                     plugins: list[Path] | None = None, rt_gen: bool = False, rt_use: Path | None = None,
-                    lto: bool = False) -> tuple[list[Path], bool]:
+                    lto: bool = False, pdirect: bool = False) -> tuple[list[Path], bool]:
     out = WORK / ("game-objects" if generated else "inventory-objects")
     out.mkdir(parents=True, exist_ok=True)
     write_changed(out / "guest_layout.h", ("#pragma once\n" + placement_defines(PROFILE)).encode())
@@ -168,6 +168,8 @@ def compile_objects(sdk: Path, template: Path, includes: list[Path], env: dict[s
              f'-DRT_GAME_ID="{ident}"',
              "-fno-jump-tables", "-DVK_NO_PROTOTYPES", "-include", str(volk / "volk.h"),
              *(f"-I{p}" for p in [out, *include_dirs, *includes, template / "external", ROOT / "scratchpad/vma"])]
+    if pdirect:
+        flags.append("-DMKW_PDIRECT")
     # Without a frame pointer rbp is one more register in all the game's code (1.1 % less of it); the host's stack
     # walkers fall back on scanning the stack (sigsample.c), and --gen-frame-pointers keeps it for a profile.
     genflags = [*common, f"-{gen_opt}", "-fno-omit-frame-pointer" if gen_frame_pointers else "-fomit-frame-pointer",
@@ -377,6 +379,8 @@ def main() -> int:
     parser.add_argument("--stack", type=Path, required=True, help="pinned PS5 build checkouts")
     parser.add_argument("--include", type=Path, action="append", default=[], help="additional portable dependency headers")
     parser.add_argument("--library", type=Path, action="append", default=[], help="native static dependency archive")
+    parser.add_argument("--pdirect", type=Path, metavar="DIR",
+                        help="a ProsperoDirect checkout, for MKW_GPU=pdirect (runtime/gfx/pdirect); its library for the PS5 goes to --library")
     parser.add_argument("--jobs", type=int, default=min(8, os.cpu_count() or 1))
     parser.add_argument("--inventory", action="store_true", help="compile and report unresolved imports without packaging")
     parser.add_argument("--generated", type=Path, help="completed ps5-high144 lift")
@@ -428,6 +432,10 @@ def main() -> int:
     if spirv is not None and not spirv.is_dir():
         parser.error(f"--spirv: {spirv} is not a folder")
     includes = [path.resolve() for path in args.include]
+    if args.pdirect:
+        if not (args.pdirect / "include/pdirect/nvn2.h").is_file():
+            parser.error(f"--pdirect: no include/pdirect/nvn2.h in {args.pdirect}")
+        includes.append(args.pdirect.resolve() / "include")
     libraries = [path.resolve() for path in args.library]
     stack = args.stack.resolve()
     template, vulkan, mesa, sdk_fork = (stack / name for name in
@@ -457,7 +465,7 @@ def main() -> int:
                                             args.gen_opt, args.gen_frame_pointers,
                                             [path.resolve() for path in args.ext],
                                             [path.resolve() for path in args.plugin],
-                                            args.pgo_gen_runtime, rt_use, args.lto == "thin")
+                                            args.pgo_gen_runtime, rt_use, args.lto == "thin", args.pdirect is not None)
     out = WORK / ("game-objects" if generated else "inventory-objects")
     lto_args = None
     if args.lto == "thin":   # the code generation of both relocatable links: emulated TLS as prospero-lld's link
