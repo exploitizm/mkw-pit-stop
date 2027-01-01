@@ -17,6 +17,7 @@ from pathlib import Path
 # shaderc.h shaderc_shader_kind (printed from the header: task and mesh come after the ray tracing kinds)
 KIND = {"vs": 0, "ps": 1, "cs": 2, "task": 26, "mesh": 27}
 VULKAN, VULKAN_1_3 = 0, (1 << 22) | (3 << 12)  # env.h
+MAX_MESH_GROUP_X = 94  # shaderc_limit_max_mesh_work_group_size_x_ext; glslang allows 128 unless told
 PERFORMANCE = 2  # glslc -O
 
 _P = ctypes.c_void_p
@@ -25,6 +26,7 @@ _API = {
     "shaderc_compile_options_initialize": (_P, []),
     "shaderc_compile_options_set_target_env": (None, [_P, ctypes.c_int, ctypes.c_uint32]),
     "shaderc_compile_options_set_optimization_level": (None, [_P, ctypes.c_int]),
+    "shaderc_compile_options_set_limit": (None, [_P, ctypes.c_int, ctypes.c_int]),
     "shaderc_compile_into_spv": (_P, [_P, ctypes.c_char_p, ctypes.c_size_t, ctypes.c_int, ctypes.c_char_p,
                                       ctypes.c_char_p, _P]),  # fmt: skip
     "shaderc_result_get_compilation_status": (ctypes.c_int, [_P]),
@@ -76,6 +78,10 @@ class Shaderc:
     def near(cls, glslc: str) -> "Shaderc | None":
         path = find(glslc)
         return cls(path) if path else None
+
+    def mesh_group_x(self, n: int) -> None:
+        """The widest mesh workgroup accepted (glsl/head.py MESH_SHARED_MAIN has 256)."""
+        self.lib.shaderc_compile_options_set_limit(self.opts, MAX_MESH_GROUP_X, n)
 
     def compile(self, src: str, stage: str, name: str) -> tuple[bytes, str]:
         """(SPIR-V, "") or (b"", the error text as glslc prints it)."""

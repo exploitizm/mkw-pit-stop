@@ -196,15 +196,16 @@ MESH_MAIN = (
 )
 
 
-def mesh_head(head: list[str]) -> list[str]:
+def mesh_head(head: list[str], words: int = (4 + 4 * MESH_GENERICS) * 32, verts: int = 32, prims: int = 64,
+              generics=range(MESH_GENERICS)) -> list[str]:  # fmt: skip
     out = [head[0], "#extension GL_EXT_mesh_shader : require", *head[1:]]
-    out += ["layout(local_size_x = 32) in;", "layout(triangles, max_vertices = 32, max_primitives = 64) out;",
+    out += ["layout(local_size_x = 32) in;", f"layout(triangles, max_vertices = {verts}, max_primitives = {prims}) out;",
             "#define WG_INDEX gl_WorkGroupID.x",
-            "const uint MESH_PRIMS = 64u;", f"const uint MV_WORDS = {(4 + 4 * MESH_GENERICS) * 32}u;",
+            f"const uint MESH_PRIMS = {prims}u;", f"const uint MV_WORDS = {words}u;",
             f"taskPayloadSharedEXT uint tp[{ThreadOps.TASK_WORDS}];", "shared uint mv[MV_WORDS];",
             "shared uint mib[MESH_PRIMS * 3u];", "shared uint mprims;"]  # fmt: skip
     out = [x for x in out if not x.startswith("layout(location") and "gl_ClipDistance" not in x]
-    return out + [f"layout(location = {g}) out vec4 out_attr{g}[];" for g in range(MESH_GENERICS)]
+    return out + [f"layout(location = {g}) out vec4 out_attr{g}[];" for g in generics]
 
 
 def task_head(head: list[str]) -> list[str]:
@@ -335,6 +336,105 @@ void main() {{
     @WRITE@
 }}
 """
+
+
+def mesh_output_ext(head: list[str], sph: tuple[int, ...], ctl: bytes, gsph: bytes) -> tuple[list[str], str]:
+    """The EXT_mesh_shader form with the program's own sizes and output layout (mesh_output_cs describes both). At most 256
+    vertices leave a workgroup: where every triangle cannot have three of its own for its per-primitive data, a vertex
+    takes the data of a triangle that uses it (mesh_output_shared)."""
+    threads, verts = int.from_bytes(ctl[0x58:0x5A], "little"), int.from_bytes(ctl[0x60:0x62], "little")
+    prims = int.from_bytes(ctl[0x62:0x64], "little")
+    vm = sum(w << (32 * i) for i, w in enumerate(sph[13:18]))
+    pm = int.from_bytes(gsph[52:72], "little")
+    vwords = ((verts + 31) // 32) * 32 * vm.bit_count()
+    words = vwords + ((prims + 31) // 32) * 32 * pm.bit_count()
+    own = pm != 0 and 3 * prims <= 256
+    out = 3 * prims if own else verts
+
+    def word(k: int) -> str:
+        bit = 1 << (12 + k)
+        mask, idx, base = (pm, "p", vwords) if pm & bit else (vm, "v", 0)
+        if not mask & bit:
+            return "0u"
+        rank = (mask & (bit - 1)).bit_count()
+        return f"mv[{base + 32 * rank}u + ({idx} >> 5u) * {32 * mask.bit_count()}u + ({idx} & 31u)]"
+
+    def vec(k: int) -> str:
+        return "uintBitsToFloat(uvec4(" + ", ".join(word(k + c) for c in range(4)) + "))"
+
+    used = [g for g in range(MESH_GENERICS) if (vm | pm) >> (16 + 4 * g) & 15]
+    if pm and not own:
+        return mesh_output_shared(head, threads, verts, prims, words, used, vec)
+    pick = f"uint p = o / 3u, v = min(mib[o], {verts - 1}u);" if own else "uint v = o, p = 0u;"
+    tail = "\n".join(
+        ["void main() {", "    uint lane = gl_LocalInvocationIndex;", "    if (lane == 0u) mprims = 0u;", MESH_ZERO.rstrip("\n")]
+        + ["    barrier();", f"    if (lane < {threads}u) sm_main();", "    barrier();", "    uint np = min(mprims, MESH_PRIMS);"]
+        + [f"    uint nv = np == 0u ? 0u : {'3u * np' if own else f'{out}u'};", "    SetMeshOutputsEXT(nv, np);",
+           "    for (uint o = lane; o < nv; o += 32u) {", f"        {pick}", f"        gl_MeshVerticesEXT[o].gl_Position = {vec(0)};"]
+        + [f"        out_attr{g}[o] = {vec(4 + 4 * g)};" for g in used]
+        + ["    }", "    for (uint p = lane; p < np; p += 32u)"]
+        + ["        gl_PrimitiveTriangleIndicesEXT[p] = uvec3(3u * p, 3u * p + 1u, 3u * p + 2u);" if own else
+           f"        gl_PrimitiveTriangleIndicesEXT[p] = min(uvec3(mib[3u * p], mib[3u * p + 1u], mib[3u * p + 2u]), uvec3({verts - 1}u));", "}", ""]
+    )  # fmt: skip
+    return mesh_head(head, words, out, prims, used), tail
+
+
+# The program ran in the first 32 of the workgroup's threads. Then one thread puts out one vertex and one triangle, straight
+# from the arrays: with the outputs in shared memory, too, the skid marks need more than the 32 KiB there are. Vertices that
+# no triangle uses are left out here (mused: which are used; mvp: a triangle that uses it), so "mesh_compact" tells the
+# compiler that it need not do that, which would take the outputs back into shared memory.
+MESH_SHARED_MAIN = """uint new_index(uint v) {
+    uint n = bitCount(mused[v >> 5u] & ((1u << (v & 31u)) - 1u));
+    for (uint w = 0u; w < v >> 5u; w++) n += bitCount(mused[w]);
+    return n;
+}
+void main() {
+    uint lane = gl_LocalInvocationIndex;
+    if (lane == 0u) mprims = 0u;
+    for (uint k = lane; k < MV_WORDS; k += 256u) mv[k] = 0u;
+    for (uint k = lane; k < MESH_PRIMS * 3u; k += 256u) mib[k] = 0u;
+    mvp[lane] = 0u;
+    if (lane < 8u) mused[lane] = 0u;
+    barrier();
+    if (lane < @THREADS@u) sm_main();
+    barrier();
+    uint np = min(mprims, MESH_PRIMS);
+    for (uint i = lane; i < 3u * np; i += 256u) {
+        uint v = min(mib[i], @LAST@u);
+        mvp[v] = i / 3u;
+        atomicOr(mused[v >> 5u], 1u << (v & 31u));
+    }
+    barrier();
+    uint nv = 0u, v = 0u;
+    for (uint w = 0u; w < 8u; w++) {
+        uint bits = mused[w], n = bitCount(bits);
+        if (lane >= nv && lane < nv + n) {
+            for (uint k = lane - nv; k > 0u; k--) bits &= bits - 1u;
+            v = w * 32u + uint(findLSB(bits));
+        }
+        nv += n;
+    }
+    SetMeshOutputsEXT(nv, np);
+    if (lane < nv) {
+        uint p = mvp[v];
+@OUTPUTS@
+    }
+    if (lane < np) {
+        uvec3 of = min(uvec3(mib[3u * lane], mib[3u * lane + 1u], mib[3u * lane + 2u]), uvec3(@LAST@u));
+        gl_PrimitiveTriangleIndicesEXT[lane] = uvec3(new_index(of.x), new_index(of.y), new_index(of.z));
+    }
+}
+"""
+
+
+def mesh_output_shared(head, threads: int, verts: int, prims: int, words: int, used: list[int], vec) -> tuple[list[str], str]:
+    """Right where triangles that share a vertex carry the same per-primitive data: the skid marks (192 triangles, 256
+    vertices) write one value per segment, and segments share no vertices."""
+    out = [f"        gl_MeshVerticesEXT[lane].gl_Position = {vec(0)};"] + [f"        out_attr{g}[lane] = {vec(4 + 4 * g)};" for g in used]
+    tail = MESH_SHARED_MAIN.replace("@THREADS@", str(threads)).replace("@LAST@", str(verts - 1)).replace("@OUTPUTS@", "\n".join(out))
+    head = mesh_head(head, words, 256, prims, used)
+    head = ["layout(local_size_x = 256) in;" if x == "layout(local_size_x = 32) in;" else x for x in head]
+    return [*head, "shared uint mvp[256];", "shared uint mused[8];"], tail
 
 
 def mesh_output_cs(head: list[str], sph: tuple[int, ...], ctl: bytes, gsph: bytes) -> tuple[list[str], str, str]:

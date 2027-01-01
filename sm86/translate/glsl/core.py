@@ -31,6 +31,7 @@ from glsl.head import (
     mesh_head,
     mesh_head_cs,
     mesh_output_cs,
+    mesh_output_ext,
     task_head,
     task_head_cs,
 )
@@ -368,6 +369,7 @@ ZOMBIE_SKIPS = frozenset({"STG", "STS", "ATOMG", "ATOMS", "ATOM", "RED", "SUST",
 def translate(
     sph: Sph | None, insns: list[Insn], stage: str, shape: tuple[int, int, int, int] | None = None, c1: bytes = b"",
     mesh_control: tuple[bytes, bytes] | None = None,
+    mesh_own_sizes: bool = False,
 ) -> tuple[str, dict]:
     """shape: compute_shape() of a compute program; without it the workgroup is 1x1x1 (a census without controls).
     c1: the program's own constants (extract.py <sha1>.c1), where a BRX's jump table is."""
@@ -535,8 +537,12 @@ def translate(
         if mesh_control and sph:
             head_cs, tail_cs, layout = mesh_output_cs(head, sph.words, *mesh_control)
             b.reflection["mesh_output"] = layout
-        head = mesh_head(head)
-        tail_task = MESH_MAIN
+        if mesh_own_sizes and mesh_control and sph:
+            head, tail_task = mesh_output_ext(head, sph.words, *mesh_control)
+            if "mused" in tail_task:
+                b.reflection["mesh_compact"] = True
+        else:
+            head, tail_task = mesh_head(head), MESH_MAIN
     else:
         tail_task = ""
     head = [*head, *gsearch]
