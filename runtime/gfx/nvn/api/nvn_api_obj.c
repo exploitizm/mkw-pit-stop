@@ -773,7 +773,6 @@ static void acquire_wait(const win_t *w, int idx, uint64_t pc) {
 // MKW_GATE_TRACE=1: where the presenting thread's frame goes, in 0.1 ms, elapsed/CPU: from the present to the acquire, in the acquire
 // (its deadline, then the GPU), from there to the next present; and the number of write-watch faults of the process.
 static struct { int on; uint64_t at, cpu, v[8], faults; } gt;
-uint64_t prot_watch_faults(int reset);
 void kern_fn_snap_dump(uint64_t frame, uint64_t since);                   // kernel_diag.c
 extern uint64_t gate_acquired_at;                                        // kernel_diag.c
 static void gate_part(int k) {
@@ -785,7 +784,7 @@ static void gate_part(int k) {
     __atomic_store_n(&gate_acquired_at, k == 2 ? now : 0, __ATOMIC_RELAXED);
     if (k != 3) return;
     static char s[1900]; static int at, n; static uint64_t frame;
-    const uint64_t f = prot_watch_faults(0);
+    const uint64_t f = plat_mem_write_watch_faults(0);
     frame++;
     if (gt.v[6] > 20000000u) kern_fn_snap_dump(frame, now - gt.v[6]);
     for (int i = 0; i < 8; i++) at += snprintf(s + at, sizeof s - (size_t)at, "%u,", (unsigned)(gt.v[i] / 100000));
