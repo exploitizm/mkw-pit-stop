@@ -71,6 +71,30 @@ static volatile int pw_fault_batch_on;   // plat_pw_fault_batch_mode (MKW_PW_FAU
 // previous unprotect run in the same 2 MiB unit, ramp the run size (2 -> 4 -> 8 -> 16 -> 32 pages, up to 512 KiB) so
 // contiguous streaming writes take ~12 mprotect calls per 4 MiB instead of 256 (~54 us each on PS5).
 static struct { uint64_t next_p; uint32_t run; } pw_seq[16];
+static uint32_t pw_run_max = 4;   // prot_watch_run: for a caller that compares what was reported before it copies it, so that a false report costs little
+void prot_watch_run(uint32_t pages) { __atomic_store_n(&pw_run_max, pages ? pages : 1, __ATOMIC_RELAXED); }
+// prot_watch_open: a loader fills memory in many places at once, and rows of faults (above) then stay short. After this many faults in one
+// 2 MiB block within 64 ticks (prot_watch_tick) the next one opens the rest of the block, up to the first page that is not protected. For the
+// same kind of caller: up to 2 MiB more to compare (0.2 ms on another thread) instead of up to 127 faults of 50 us on the loader's.
+static uint32_t pw_ticks;
+static uint32_t pw_open_after;   // 0: off
+static volatile uint64_t pw_opened;   // pages that were opened this way
+enum { PW_BLOCKS = 1024 };
+static struct { uint64_t block; uint32_t faults, tick; } pw_block[PW_BLOCKS];   // racy: a lost count only delays it
+void prot_watch_open(uint32_t faults) { __atomic_store_n(&pw_open_after, faults, __ATOMIC_RELAXED); }
+uint64_t prot_watch_opened(void) { return __atomic_load_n(&pw_opened, __ATOMIC_RELAXED); }
+static int pw_loading(uint64_t p) {   // counts a fault at p; 1: open the rest of its block
+    const uint32_t after = __atomic_load_n(&pw_open_after, __ATOMIC_RELAXED);
+    if (!after) return 0;
+    const uint64_t block = p >> 21;
+    const uint32_t i = (uint32_t)(block % PW_BLOCKS), now = __atomic_load_n(&pw_ticks, __ATOMIC_RELAXED);
+    if (__atomic_load_n(&pw_block[i].block, __ATOMIC_RELAXED) != block || now - __atomic_load_n(&pw_block[i].tick, __ATOMIC_RELAXED) > 64) {
+        __atomic_store_n(&pw_block[i].block, block, __ATOMIC_RELAXED), __atomic_store_n(&pw_block[i].tick, now, __ATOMIC_RELAXED);
+        __atomic_store_n(&pw_block[i].faults, 1, __ATOMIC_RELAXED);
+        return after == 1;
+    }
+    return __atomic_add_fetch(&pw_block[i].faults, 1, __ATOMIC_RELAXED) >= after;
+}
 static volatile uint64_t pw_protect_calls, pw_protect_pages;
 
 // MKW_PW_HOT: a page written in two arm cycles in a row is "hot": the next queries leave it writable and report it
@@ -78,6 +102,18 @@ static volatile uint64_t pw_protect_calls, pw_protect_pages;
 // (another 44 us plus the signal, on the game's thread). Race of 15/11/2026: 141-185 fault unprotects a frame, 6-8 ms,
 // half of them on pages that had faulted in their previous cycle too. A page left writable is always reported written,
 // so a consumer copies it more often, never less. It is armed again after PW_REP_HOT - 1 queries, to see if it cooled.
+// prot_watch_hot_slow: for a caller that queries everything it watches several times a frame. All hot pages were armed again by the
+// same query then, and the next frame took hundreds of faults at once (4 players: 100 to 1,265 protection calls, 5 to 37 ms, every
+// 4 to 5 frames). With n (a power of two) a page counts down only every n-th tick, and groups of 4 pages at different ones.
+static uint32_t pw_slow = 1;
+void prot_watch_hot_slow(uint32_t n) { __atomic_store_n(&pw_slow, n ? n : 1, __ATOMIC_RELAXED); }
+void prot_watch_tick(void) { __atomic_fetch_add(&pw_ticks, 1, __ATOMIC_RELAXED); }
+static inline uint32_t pw_rep_hot(size_t idx) {
+    return __atomic_load_n(&pw_slow, __ATOMIC_RELAXED) > 1 ? PW_REP_HOT - (uint32_t)((idx >> 2) * 5 & 7) : PW_REP_HOT;
+}
+static inline int pw_counts_down(size_t idx) {
+    return !(((uint32_t)(idx >> 2) + __atomic_load_n(&pw_ticks, __ATOMIC_RELAXED)) & (__atomic_load_n(&pw_slow, __ATOMIC_RELAXED) - 1));
+}
 int plat_pw_hot_mode(int on) {
     __atomic_store_n(&pw_hot_on, on ? 1 : 0, __ATOMIC_RELEASE);
     return on ? 1 : 0;
@@ -135,6 +171,12 @@ static int pw_range_covered(uint64_t lo, uint64_t hi) {
     return 1;
 }
 
+// Counts whenever pages were marked as written, after the mark and before they become writable: as long as it stays the
+// same, no page that a query armed or passed as armed was written.
+static uint64_t pw_news;
+uint64_t prot_watch_news(void) { return __atomic_load_n(&pw_news, __ATOMIC_SEQ_CST); }
+static inline void pw_tell(void) { __atomic_fetch_add(&pw_news, 1, __ATOMIC_SEQ_CST); }
+
 static inline void pw_chunk_dirty(uint64_t addr, uint32_t bits) {
     if (addr >= (1ull << PW_LIMIT_SHIFT)) return;
     size_t cidx = (size_t)(addr >> PW_CHUNK_SHIFT);
@@ -181,6 +223,7 @@ void prot_watch_touch(uint64_t addr, uint64_t n) {
                 break;
         }
     }
+    pw_tell();
 }
 
 void prot_watch_mark_written(uint64_t addr, uint64_t n) {
@@ -200,6 +243,7 @@ void prot_watch_mark_written(uint64_t addr, uint64_t n) {
                 break;
         }
     }
+    pw_tell();
 }
 
 // The armed pages a hold finds are made writable in runs, one protection call for each run of adjacent pages, as the
@@ -215,6 +259,7 @@ void prot_watch_hold(uint64_t addr, uint64_t n) {
     uint32_t *run_c = NULL;
 #define PW_HOLD_FLUSH()                                                                                                \
     do {                                                                                                               \
+        pw_tell();                                                                                                     \
         if (run_hi > run_lo) pw_protect_fn(run_lo, (size_t)(run_hi - run_lo), 3); /* 3: rw, counted as a hold's */ \
         run_lo = run_hi = 0;                                                                                           \
     } while (0)
@@ -263,6 +308,7 @@ void prot_watch_release(uint64_t addr, uint64_t n) {
                 break;
         }
     }
+    pw_tell();
 }
 
 void prot_watch_unprotect_and_mark(uint64_t addr, uint64_t n) {
@@ -324,7 +370,7 @@ int prot_watch_fault(uint64_t addr) {
         uint32_t next = ((cur & ~PW_ARMED) | PW_WRITTEN) + PW_FAULT_ONE;
         if (cur & PW_ARMED) {
             uint32_t rep = (cur & PW_REP_MASK) >> PW_REP_SHIFT;
-            next = (next & ~PW_REP_MASK) | ((rep ? PW_REP_HOT : 1u) << PW_REP_SHIFT);
+            next = (next & ~PW_REP_MASK) | ((rep ? pw_rep_hot(idx) : 1u) << PW_REP_SHIFT);
         }
         if (__atomic_compare_exchange_n(&c[idx], &cur, next, 1, __ATOMIC_SEQ_CST, __ATOMIC_ACQUIRE))
             break;
@@ -336,7 +382,10 @@ int prot_watch_fault(uint64_t addr) {
         uint32_t prev_run = __atomic_load_n(&pw_seq[si].run, __ATOMIC_RELAXED);
         // Cap at 4 pages (64 KiB on PS5): ramping to 32 pages (512 KiB) cut faults 41% but overshot
         // sequential writes and added +396 MiB (+313 ms) of false-dirty texture re-uploads in a 240 s A/B.
-        uint32_t want = (prev_next == p) ? (prev_run < 4u ? (prev_run ? prev_run * 2u : 2u) : 4u) : 1u;
+        const uint32_t most = __atomic_load_n(&pw_run_max, __ATOMIC_RELAXED), twice = prev_run ? prev_run * 2u : 2u;
+        uint32_t want = prev_next == p ? (twice < most ? twice : most) : 1u;
+        const int loading = pw_loading(p);
+        if (loading) want = (uint32_t)(0x200000u / pw_page_size);
         // Stay strictly within the same 2 MiB PS5_MEM_UNIT (whose unit_lock is held by the caller) and 16 MiB PW_CHUNK.
         uint64_t unit_end = (p & ~0x1fffffull) + 0x200000ull;
         for (uint32_t k = 1; k < want; k++) {
@@ -348,13 +397,15 @@ int prot_watch_fault(uint64_t addr) {
             if (pw_state_fn(q) != PLAT_PROT_RW) break;
             uint32_t qrep = (qv & PW_REP_MASK) >> PW_REP_SHIFT;
             uint32_t qnext = ((qv & ~PW_ARMED) | PW_WRITTEN) + PW_FAULT_ONE;
-            qnext = (qnext & ~PW_REP_MASK) | ((qrep ? PW_REP_HOT : 1u) << PW_REP_SHIFT);
+            qnext = (qnext & ~PW_REP_MASK) | ((qrep && !loading ? pw_rep_hot(qidx) : 1u) << PW_REP_SHIFT);   // opened on suspicion: not hot for that
             if (!__atomic_compare_exchange_n(&c[qidx], &qv, qnext, 0, __ATOMIC_SEQ_CST, __ATOMIC_ACQUIRE)) break;
             run++;
         }
         __atomic_store_n(&pw_seq[si].next_p, p + (uint64_t)run * pw_page_size, __ATOMIC_RELAXED);
-        __atomic_store_n(&pw_seq[si].run, run, __ATOMIC_RELAXED);
+        __atomic_store_n(&pw_seq[si].run, run < most ? run : most, __ATOMIC_RELAXED);
+        if (loading) __atomic_fetch_add(&pw_opened, run - 1, __ATOMIC_RELAXED);
     }
+    pw_tell();
     int ok = pw_protect_fn(p, (size_t)run * pw_page_size, 1);
     for (uint32_t k = 0; k < run; k++) {
         size_t qidx = idx + k;
@@ -379,6 +430,7 @@ static void pw_flush_arm_run(uint32_t *c, uint64_t run_start, uint64_t run_end, 
     __atomic_fetch_add(&pw_protect_calls, 1, __ATOMIC_RELAXED);
     __atomic_fetch_add(&pw_protect_pages, n_pages, __ATOMIC_RELAXED);
     int ok = pw_protect_fn(run_start, (size_t)(run_end - run_start), 0);
+    if (!ok) pw_tell();
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     for (uint64_t q = run_start; q < run_end; q += pw_page_size) {
         size_t idx = pw_slot_idx(q);
@@ -437,6 +489,11 @@ uint64_t prot_watch_written(uint64_t addr, uint64_t n, uint64_t *pages, uint64_t
         while (p < scan_end) {
             size_t idx = pw_slot_idx(p);
             uint32_t v = __atomic_load_n(&c[idx], __ATOMIC_ACQUIRE);
+            // Armed, unwritten and nothing else going on, as most pages are: all of what follows would leave it so.
+            if ((v & ~PW_GPU_MASK) == PW_ARMED && run_end <= run_start) {
+                p += pw_page_size;
+                continue;
+            }
             uint64_t sub_lo = p > lo ? p : lo;
             uint64_t sub_hi = (p + pw_page_size) < hi ? (p + pw_page_size) : hi;
             uint64_t sub_cnt = (sub_hi - sub_lo) / PW_GUEST_PAGE;
@@ -475,7 +532,7 @@ uint64_t prot_watch_written(uint64_t addr, uint64_t n, uint64_t *pages, uint64_t
                     if (st == PLAT_PROT_RW && hot && (v & PW_WRITTEN) && !(v & PW_ARMED) && rep >= 2) {
                         // Hot: stays writable and written (reported again by the next query); one query less to go.
                         uint32_t cur = v;
-                        while (((cur & PW_REP_MASK) >> PW_REP_SHIFT) >= 2 && !(cur & (PW_ARMED | PW_HOLD_MASK)) &&
+                        while (pw_counts_down(idx) && ((cur & PW_REP_MASK) >> PW_REP_SHIFT) >= 2 && !(cur & (PW_ARMED | PW_HOLD_MASK)) &&
                                !__atomic_compare_exchange_n(&c[idx], &cur, cur - PW_REP_ONE, 1, __ATOMIC_ACQ_REL,
                                                             __ATOMIC_ACQUIRE)) {}
                         saw_held = 1;   // the chunk keeps its written hint: the page is still to report
